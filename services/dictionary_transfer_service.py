@@ -10,11 +10,14 @@ from dataclasses import dataclass, field
 MAX_IMPORT_BYTES = 1024 * 1024
 MAX_IMPORT_ENTRIES = 5000
 MAX_READING_LENGTH = 50
+# 辞書本体の上限と同じ値にしておく（repositories/dictionary_repository.py）
+MAX_WORD_LENGTH = 200
 MAX_REPORTED_LINE_LENGTH = 100
 
 REASON_NO_COMMA = 'カンマがありません'
 REASON_EMPTY_WORD = '単語が空です'
 REASON_EMPTY_READING = '読みが空です'
+REASON_WORD_TOO_LONG = f'単語が{MAX_WORD_LENGTH}文字を超えています'
 REASON_READING_TOO_LONG = f'読みが{MAX_READING_LENGTH}文字を超えています'
 REASON_ALREADY_EXISTS = 'すでに辞書にあります'
 
@@ -160,6 +163,8 @@ def parse_import(text: str) -> ParsedImport:
     reason = None
     if not word:
       reason = REASON_EMPTY_WORD
+    elif len(word) > MAX_WORD_LENGTH:
+      reason = REASON_WORD_TOO_LONG
     elif not reading:
       reason = REASON_EMPTY_READING
     elif len(reading) > MAX_READING_LENGTH:

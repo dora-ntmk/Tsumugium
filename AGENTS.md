@@ -150,6 +150,8 @@ CREATE INDEX idx_dict_guild ON dict (guild_id)
 - `full_match = 0` のとき、`word` がメッセージ中に含まれれば再生（部分一致）
 - `trigger_user_id` が非NULLのとき、そのユーザー/BotのメッセージID一致時のみ再生
 - カラムは起動時に `ALTER TABLE ... ADD COLUMN` で自動追加（既存DBに対するマイグレーション済み）
+- 単語の長さは200文字まで、単語の数は1サーバー5,000語まで（`__common__` も同じ数で数える）。上書きは行を増やさない。`DictionaryRepository`が書き込む前に確かめ、越えるときは `DictionaryLimitError`（`ValueError` の派生。文章はそのまま利用者へ見せてよい）を投げて何も変えない
+- 件数の上限は、読み辞書の行をメッセージ1件ごとに前処理のスナップショットへ辞書として渡すため、1メッセージあたりの処理とメモリを守る目的でもある
 
 ### soundboards.db — `soundboards`
 
@@ -225,6 +227,7 @@ CREATE TABLE user_dictionary (
 - 読み込むファイルの文字コードは`detect_encoding()`が中身から決める。BOMがあればそれに従い、なければUTF-16（半角文字の上位バイトの0の並び）、UTF-8、Shift_JIS（cp932）の順に、読めてNUL文字を含まないものを選ぶ。
 - 読み込みでは、行の最後のカンマで単語と読み方に分ける。空の行と、`#`で始まりカンマのない行は読み飛ばす。
 - 読み込むファイルは1MBまで、登録する単語は1回に5,000件まで。超えたとき、または文字コードを判別できないときは、ファイル全体を読み込まない。
+- 1行の単語が200文字を超えている行はその行だけ読み込まない（理由を行の一覧に書き、ファイル全体は止めない）。一方で、そのサーバーの辞書が5,000語の上限を越えてしまう読み込みは、行単位では止めずにファイル全体を読み込まない。
 - すでに読み方がある単語は上書きしない。音声辞書だけがある単語には、`sound_id`を残したまま読み方を足す。
 - 書き込みは`DictionaryRepository.import_readings()`が1つのトランザクションで行い、途中で失敗したら何も登録しない。
 - 読み込まなかった行は`行番号: 元の行 — 理由`の一覧にして、実行者へDMで送る。DMを送れなかったときは、実行者にだけ見える形で送る。
@@ -301,6 +304,8 @@ Bot からのメッセージは通常 TTS をスキップするが、sounddict �
 | `/setting max-char` | `chars: int (30〜500、0で既定の100へ戻す)` | manage_guild |
 | `/setting auto-join` | `enabled: bool`, `channel: TextChannel`（有効にするとき`VoiceTarget`が未設定なら、実行者が入っているVCを記録する。VCに入っていなければ断る。`channel`を指定したらそのチャンネルを`TextTarget`にする。省略したときは、`TextTarget`が未設定なら実行したチャンネルを記録し、設定済みなら変えない。`TextTarget`を記録したら一時的な読み上げ先を消す） | manage_guild |
 | `/setting access-notice` | `enabled: bool` | manage_guild |
+
+`/dict`・`/sounddict` グループはサーバーの中でだけ使う（グループを `guild_only=True` で登録し、サーバー外のコマンド一覧に出さない）。Discordはこれを command sync のときだけ見て実行時は強制しないので、`add`・`del`・`view` は実行時の check（`word_dict.require_guild`）でも `ctx.guild` の無いものを `NoPrivateMessage` で断り、「サーバーの中で使ってください」を実行者にだけ見える形で返す。空の `has_permissions()` は常に通るだけで何も確かめないため使わない。権限は上の表のまま（`export`・`import` の `manage_guild` を除いて全員）。
 
 メッセージトリガー:
 - `@Bot` 単体メンション: VC接続トグル
@@ -580,9 +585,9 @@ Botが接続し直したときは、`VoiceService.reset_speaking_soon()`が1秒�
 | `SPEAKERS_JSON` | `db/speakers.json` | VOICEVOX話者リスト |
 | `TMP_DIR` | `tmp` | 音声ファイル一時保存先 |
 | `BACKUP_DIR` | `backup` | バックアップ保存先 |
-| `BACKUP_TIMES` | `12:00` | バックアップ実行時刻（カンマ区切り、例: `03:00,15:00`）。空欄にするとバックアップを取らない |
+| `BACKUP_TIMES` | `12:00` | バックアップ実行時刻（カンマ区切り、例: `03:00,15:00`）。空欄にするとバックアップを取らない。時が0〜23、分が0〜59の範囲外の時刻は運営者へ知らせて読み飛ばす（実行時刻の計算が失敗してバックアップのタスクが止まることはない） |
 | `BACKUP_INTERVAL_DAYS` | `1` | バックアップ実行間隔（日） |
-| `BACKUP_KEEP` | `7` | バックアップ保持世代数 |
+| `BACKUP_KEEP` | `7` | バックアップ保持世代数。1以上で、0や負数を指定したときは運営者へ知らせて最新の1件を残す（作成したばかりのバックアップまで消えない） |
 | `STATUS_MESSAGE` | `""` | Botのステータスメッセージ。`{voice_connections}`（接続VC数）、`{voice_users}`（同席中の人間ユーザー数）、`{guilds}`（参加サーバー数）を利用可能 |
 | `UPDATE_STATE_DIR` | `""` | `ready.json`の置き場所。インストーラーがsystemd unitで渡す。空欄なら書かない |
 | `TSUMUGIUM_ENV_FILE` | `""` | 読み込む`.env`の場所。インストーラーがsystemd unitで渡す。空欄なら、今までどおり`.env`を探して読む。どちらの場合も、すでにある環境変数は上書きしない |

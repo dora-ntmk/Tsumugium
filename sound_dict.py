@@ -10,10 +10,11 @@
 """
 import discord
 from typing import Optional
-from word_dict import DictManager, _filter_entries
+from word_dict import DictManager, _filter_entries, require_guild
 from dict_view import DictViewPaginator
 from presentation.embeds import EmbedType, make_embed
 from presentation.error_handler import handle_internal_error
+from repositories.dictionary_repository import DictionaryLimitError
 from repositories.soundboard_cache_repository import SoundboardCacheRepository
 from services.error_notification_service import ensure_error_notifier
 
@@ -98,7 +99,8 @@ class SoundDictView:
   def _register(self):
     sounddict_group = discord.app_commands.Group(
       name='sounddict',
-      description='音声辞書を管理します'
+      description='音声辞書を管理します',
+      guild_only=True,
     )
 
     @sounddict_group.command(name='add', description='音声辞書に単語を追加します')
@@ -109,7 +111,7 @@ class SoundDictView:
       full_match='Falseにすると単語が含まれているだけで再生されます（デフォルト: True=完全一致）',
       trigger_user='このユーザー/Botが発言したときのみ再生します（省略可）'
     )
-    @discord.app_commands.checks.has_permissions()
+    @discord.app_commands.check(require_guild)
     async def sounddict_add(ctx, word: str, sound: str, read: Optional[str] = None,
                             full_match: bool = True, trigger_user: Optional[discord.Member] = None):
       try:
@@ -127,7 +129,16 @@ class SoundDictView:
         trigger_user_id = str(trigger_user.id) if trigger_user else None
         match_mode = '完全一致' if full_match else '部分一致'
         trigger_label = trigger_user.display_name if trigger_user else 'なし'
-        sound_overwrite = self.sound_dict.add(ctx.guild.id, word, sound_id, full_match=full_match, trigger_user_id=trigger_user_id)
+        try:
+          sound_overwrite = self.sound_dict.add(ctx.guild.id, word, sound_id, full_match=full_match, trigger_user_id=trigger_user_id)
+        except DictionaryLimitError as e:
+          embed = make_embed(
+            '音声辞書に追加できませんでした',
+            str(e),
+            embed_type=EmbedType.ERROR,
+          )
+          await ctx.edit_original_response(embed=embed)
+          return
         if read is not None:
           try:
             dict_overwrite = self.dict_manager.add(ctx.guild.id, word, read)
@@ -182,7 +193,7 @@ class SoundDictView:
       word='削除する単語',
       both='Trueにすると読み上げ辞書からも削除します'
     )
-    @discord.app_commands.checks.has_permissions()
+    @discord.app_commands.check(require_guild)
     async def sounddict_del(ctx, word: str, both: bool = False):
       try:
         await ctx.response.defer()
@@ -226,6 +237,7 @@ class SoundDictView:
       ephemeral='Trueにすると自分にだけ見える形で表示します',
       search='検索する文字列（部分一致）'
     )
+    @discord.app_commands.check(require_guild)
     async def sounddict_view(ctx, search: Optional[str] = None, ephemeral: bool = False):
       try:
         await ctx.response.defer(ephemeral=ephemeral)
@@ -290,6 +302,13 @@ class SoundDictView:
     async def sounddict_error(ctx, error):
       if isinstance(error, discord.app_commands.MissingPermissions):
         embed = make_embed('権限エラー', 'サーバー管理権限が必要です', embed_type=EmbedType.ERROR)
+        await ctx.response.send_message(embed=embed, ephemeral=True)
+      elif isinstance(error, discord.app_commands.NoPrivateMessage):
+        embed = make_embed(
+          'サーバーの中で使ってください',
+          '辞書のコマンドはサーバーの中でだけ使えます。',
+          embed_type=EmbedType.ERROR,
+        )
         await ctx.response.send_message(embed=embed, ephemeral=True)
 
     self.tree.add_command(sounddict_group)

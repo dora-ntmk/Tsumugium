@@ -6,6 +6,19 @@ from typing import Optional
 from models.dictionary_snapshot import DictionarySnapshot, SoundEntry
 from services.error_notification_service import ensure_error_notifier
 
+# 単語の長さと1サーバーあたりの件数の上限。
+# 読み辞書の行数はメッセージ1件ごとに前処理へ辞書として渡すため、
+# 無制限だと1メッセージあたりの処理とメモリが増え続ける。
+MAX_WORD_LENGTH = 200
+MAX_ENTRIES_PER_GUILD = 5000
+
+
+class DictionaryLimitError(ValueError):
+  """単語の長さと辞書の件数の上限を越えたことを表す。
+
+  文章はそのまま利用者へ見せてよい値を入れる。
+  """
+
 
 class DictionaryRepository:
   def __init__(self, db_path: str, error_notifier=None):
@@ -56,6 +69,25 @@ class DictionaryRepository:
     except sqlite3.Error as e:
       self.error_notifier.report(f'辞書削除失敗 guild_id={guild_id}: {e}')
 
+  def _check_word(self, word: str) -> None:
+    """単語の長さを確かめる。書く前に呼ぶので、DBは変わらない。"""
+    if len(word) > MAX_WORD_LENGTH:
+      raise DictionaryLimitError(
+        f'単語が{MAX_WORD_LENGTH}文字を超えているため登録できません'
+      )
+
+  def _check_room(self, gid: str, new_words: int) -> None:
+    """新しい語を new_words 件入れる余地があるかを確かめる。"""
+    current = self._conn.execute(
+      "SELECT COUNT(*) FROM dict WHERE guild_id = ?",
+      (gid,),
+    ).fetchone()[0]
+    if current + new_words > MAX_ENTRIES_PER_GUILD:
+      raise DictionaryLimitError(
+        f'辞書は1サーバー{MAX_ENTRIES_PER_GUILD}語までです。'
+        f'今{current}語入っているので、これ以上は追加できません'
+      )
+
   def add_reading(
       self,
       guild_id: int,
@@ -65,11 +97,14 @@ class DictionaryRepository:
       is_priority: bool,
   ) -> bool:
     gid = str(guild_id)
+    self._check_word(word)
     row = self._conn.execute(
       "SELECT reading FROM dict WHERE guild_id = ? AND word = ?",
       (gid, word),
     ).fetchone()
     overwrite = row is not None and row[0] is not None
+    if row is None:
+      self._check_room(gid, 1)
     self._conn.execute(
       """
       INSERT INTO dict (guild_id, word, reading, sound_id, is_priority, added_at)
@@ -93,16 +128,33 @@ class DictionaryRepository:
 
     すでに読みがある単語は上書きしない。サウンドボードだけの単語には読みを足す。
     1つのトランザクションで書き、途中で失敗したら何も登録しない。
+    単語の長さと件数の上限を越えるときは、何も登録せずに DictionaryLimitError を投げる。
     """
     gid = str(guild_id)
     existing: set[str] = set()
     with self._conn:
+      rows = self._conn.execute(
+        "SELECT word, reading FROM dict WHERE guild_id = ?",
+        (gid,),
+      ).fetchall()
+      words = {word for word, _ in rows}
+      existing.update(word for word, reading in rows if reading is not None)
+      for word, _, _ in entries:
+        self._check_word(word)
+      new_rows = {
+        word for word, _, _ in entries if word not in words
+      }
+      if len(words) + len(new_rows) > MAX_ENTRIES_PER_GUILD:
+        raise DictionaryLimitError(
+          f'辞書は1サーバー{MAX_ENTRIES_PER_GUILD}語までです。'
+          f'今{len(words)}語入っているので、'
+          f'{len(new_rows)}語を足すと越えてしまうため読み込みません'
+        )
+      added_here: set[str] = set()
       for word, reading, is_priority in entries:
-        row = self._conn.execute(
-          "SELECT reading FROM dict WHERE guild_id = ? AND word = ?",
-          (gid, word),
-        ).fetchone()
-        if row is not None and row[0] is not None:
+        # 同じファイルに同じ単語が何度も出てくる場合、2番目以降の行は
+        # 「すでに辞書にある」として扱い、1件目の読みを上書きしない。
+        if word in existing or word in added_here:
           existing.add(word)
           continue
         self._conn.execute(
@@ -116,6 +168,7 @@ class DictionaryRepository:
           """,
           (gid, word, reading, int(is_priority)),
         )
+        added_here.add(word)
     return existing
 
   def delete_reading(self, guild_id: int, word: str) -> Optional[str]:
@@ -166,11 +219,14 @@ class DictionaryRepository:
       trigger_user_id: Optional[str] = None,
   ) -> bool:
     gid = str(guild_id)
+    self._check_word(word)
     row = self._conn.execute(
       "SELECT sound_id FROM dict WHERE guild_id = ? AND word = ?",
       (gid, word),
     ).fetchone()
     overwrite = row is not None and row[0] is not None
+    if row is None:
+      self._check_room(gid, 1)
     self._conn.execute(
       """
       INSERT INTO dict (

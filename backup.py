@@ -23,6 +23,8 @@ def parse_backup_times(times_str: str, error_notifier=None) -> list[tuple[int, i
   """
   "03:00,15:00" -> [(3, 0), (15, 0)]
   空文字列 -> [] (バックアップ無効)
+  時が 0〜23、分が 0〜59 のものだけ残す。範囲外の時刻は、後で実行時刻の計算が
+  失敗してバックアップのタスクそのものが止まるため、ここで読み捨てる。
   """
   result = []
   for part in times_str.split(","):
@@ -31,11 +33,18 @@ def parse_backup_times(times_str: str, error_notifier=None) -> list[tuple[int, i
       continue
     try:
       h, m = part.split(":")
-      result.append((int(h), int(m)))
+      hour, minute = int(h), int(m)
     except ValueError:
       ensure_error_notifier(error_notifier).report(
         f"[backup] 無効な時刻フォーマットをスキップ: '{part}' (HH:MM 形式で指定してください)"
       )
+      continue
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+      ensure_error_notifier(error_notifier).report(
+        f"[backup] 範囲外の時刻をスキップ: '{part}' (時は0〜23、分は0〜59で指定してください)"
+      )
+      continue
+    result.append((hour, minute))
   return result
 
 
@@ -115,7 +124,12 @@ def rotate_backups(
     keep: int,
     error_notifier=None,
 ) -> None:
-  """古いバックアップファイルを削除して keep 件に維持する。"""
+  """古いバックアップファイルを削除して keep 件に維持する。
+
+  keep が 1 未満のときは最新の1件だけ残す。
+  0 や負数をそのまま渡すと作成したばかりのバックアップまで消えるため、下限を1に絞る。
+  """
+  keep = max(1, keep)
   dest_dir = Path(backup_dir)
   pattern = f"backup_{db_name}_*.db"
   files = sorted(
@@ -170,6 +184,11 @@ async def backup_scheduler(db_paths: list[str], error_notifier=None) -> None:
   except ValueError:
     notifier.report(f"[backup] BACKUP_KEEP の値が不正です: '{BACKUP_KEEP}' (整数で指定してください)")
     keep = 7
+  if keep < 1:
+    notifier.report(
+      f"[backup] BACKUP_KEEP は1以上で指定してください: '{BACKUP_KEEP}' (最新の1件を残します)"
+    )
+    keep = 1
 
   print(f"[backup] スケジューラー起動 (実行時刻: {BACKUP_TIMES}, {interval_days}日おき, {keep}世代保持)")
 

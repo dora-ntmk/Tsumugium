@@ -16,7 +16,10 @@ from config import EMOJI_JA_JSON
 from dict_view import DictViewPaginator
 from presentation.embeds import EmbedType, make_embed
 from presentation.error_handler import handle_internal_error
-from repositories.dictionary_repository import DictionaryRepository
+from repositories.dictionary_repository import (
+  DictionaryLimitError,
+  DictionaryRepository,
+)
 from models.preprocess_result import PreprocessResult
 from services import dictionary_transfer_service as dict_transfer
 from services.error_notification_service import ensure_error_notifier
@@ -265,6 +268,18 @@ async def send_import_failures(user, guild, failures) -> bool:
   return True
 
 
+def require_guild(ctx: discord.Interaction) -> bool:
+  """サーバーの中で使われたことを確かめる。
+
+  Discord側でも `guild_only`（`dm_permission=False`）で遮断するが、
+  古いコマンド一覧からサーバー外で呼ばれたときは `ctx.guild` が無い。
+  そのまま進むと `ctx.guild.id` で落ちるため、ここで断る。
+  """
+  if ctx.guild is None:
+    raise discord.app_commands.NoPrivateMessage()
+  return True
+
+
 class WordDict:
   def __init__(
       self,
@@ -284,7 +299,8 @@ class WordDict:
   def _register(self):
     dict_group = discord.app_commands.Group(
       name='dict',
-      description='読み上げ辞書を管理します'
+      description='読み上げ辞書を管理します',
+      guild_only=True,
     )
 
     @dict_group.command(name='add', description='辞書に単語の読みを追加します')
@@ -292,12 +308,20 @@ class WordDict:
       word='追加する単語',
       read='読み方（50文字以内）'
     )
-    @discord.app_commands.checks.has_permissions()
+    @discord.app_commands.check(require_guild)
     async def dict_add(ctx, word: str, read: str):
       try:
         await ctx.response.defer()
         try:
           overwrite = self.dict_manager.add(ctx.guild.id, word, read)
+        except DictionaryLimitError as e:
+          embed = make_embed(
+            '辞書に追加できませんでした',
+            str(e),
+            embed_type=EmbedType.ERROR,
+          )
+          await ctx.edit_original_response(embed=embed)
+          return
         except ValueError:
           embed = make_embed(
             '読みが長すぎるため追加できませんでした',
@@ -323,7 +347,7 @@ class WordDict:
       word='削除する単語',
       both='Trueにすると音声辞書からも削除します'
     )
-    @discord.app_commands.checks.has_permissions()
+    @discord.app_commands.check(require_guild)
     async def dict_del(ctx, word: str, both: bool = False):
       try:
         await ctx.response.defer()
@@ -365,6 +389,7 @@ class WordDict:
       ephemeral='Trueにすると自分にだけ見える形で表示します',
       search='検索する文字列（部分一致）'
     )
+    @discord.app_commands.check(require_guild)
     async def dict_view(ctx, search: Optional[str] = None, ephemeral: bool = False):
       try:
         await ctx.response.defer(ephemeral=ephemeral)
@@ -516,7 +541,7 @@ class WordDict:
         try:
           dict_transfer.check_import_size(file.size)
           result = self.dict_manager.import_data(ctx.guild.id, await file.read())
-        except dict_transfer.ImportRejected as e:
+        except (dict_transfer.ImportRejected, DictionaryLimitError) as e:
           embed = make_embed('辞書を読み込めませんでした', str(e), embed_type=EmbedType.ERROR)
           await ctx.edit_original_response(embed=embed)
           return
@@ -555,6 +580,13 @@ class WordDict:
     async def dict_error(ctx, error):
       if isinstance(error, discord.app_commands.MissingPermissions):
         embed = make_embed('権限エラー', 'サーバー管理権限が必要です', embed_type=EmbedType.ERROR)
+        await ctx.response.send_message(embed=embed, ephemeral=True)
+      elif isinstance(error, discord.app_commands.NoPrivateMessage):
+        embed = make_embed(
+          'サーバーの中で使ってください',
+          '辞書のコマンドはサーバーの中でだけ使えます。',
+          embed_type=EmbedType.ERROR,
+        )
         await ctx.response.send_message(embed=embed, ephemeral=True)
 
     self.tree.add_command(dict_group)
