@@ -63,6 +63,22 @@ jobs:
             echo "verified=false" >> "$GITHUB_OUTPUT"
           fi
 
+  version-check:
+    name: バージョンの確認
+    runs-on: ubuntu-latest
+    # config.py の VERSION のメジャー・マイナー・パッチが、もう出した正式版と同じなら、最初に止める。
+    # 次の版を人が決めないまま、勝手に別の版で出さないため（AGENTS.md「バージョン表記」）。
+    # 確かめ済みの中身でも、そのあとに正式版を出していることがあるので省かない。
+    # 下書きはこの権限では見えないので、release ジョブでも下書きを含めてもう一度確かめる
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 出した正式版をタグから調べるため、タグをすべて取る
+          fetch-depth: 0
+
+      - name: 出した正式版と重ならないかを確かめる
+        run: python3 scripts/build_release.py --check-version
+
   test:
     name: テスト (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -146,9 +162,9 @@ jobs:
     name: 配布物の作成
     runs-on: ubuntu-latest
     # 確かめ済みでテストを省いたときも作る。build-info.json にこのコミットを書くので、PRで作ったものは使えない
-    needs: [gate, test]
+    needs: [gate, test, version-check]
     if: >-
-      !cancelled() && needs.gate.result == 'success' &&
+      !cancelled() && needs.gate.result == 'success' && needs.version-check.result == 'success' &&
       (needs.test.result == 'success' || (needs.test.result == 'skipped' && needs.gate.outputs.verified == 'true'))
     permissions:
       contents: read
@@ -469,7 +485,7 @@ jobs:
       - name: 版を決めて配布物を作る
         id: build
         # ベータ番号が直前のpushのReleaseと重ならないよう、直列に動くこのジョブの中で決める。
-        # config.py の VERSION が出した正式版（下書きを含む）なら、次のパッチのベータにする（AGENTS.md「バージョン表記」）
+        # config.py の VERSION のメジャー・マイナー・パッチが出した正式版（下書きを含む）と同じなら、エラーで止める（AGENTS.md「バージョン表記」）
         run: |
           gh release list --limit 100 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/released.txt"
           python3 scripts/build_release.py --lock requirements.lock --out dist --released-file "$RUNNER_TEMP/released.txt"

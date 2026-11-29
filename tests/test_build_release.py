@@ -50,23 +50,33 @@ class ResolveVersionTest(TempDirTestCase):
   def test_unreleased_stable_stays_stable(self):
     self.assertEqual(build_release.resolve_version("v4.4.0.72", self.TAGS), "v4.4.0.72")
 
-  def test_released_stable_moves_to_next_patch_beta(self):
+  def test_released_stable_is_rejected(self):
+    """メジャー・マイナー・パッチが同じ正式版を出していたら、勝手に次の版にせずエラーにする。"""
     for released in (["v4.4.0.72"], []):
       tags = self.TAGS + (["v4.4.0.72"] if not released else [])
       with self.subTest(draft=bool(released)):
-        self.assertEqual(
-          build_release.resolve_version("v4.4.0.72", tags, released),
-          "v4.4.1.73 (beta 1)",
-        )
+        with self.assertRaises(build_release.ReleasedVersionError) as caught:
+          build_release.resolve_version("v4.4.0.72", tags, released)
+        self.assertIn("v4.4.1.73 (beta)", str(caught.exception))
+        self.assertIn("v4.5.0.73 (beta)", str(caught.exception))
 
-  def test_next_patch_beta_continues_numbering(self):
+  def test_same_semver_is_rejected_even_if_count_differs(self):
+    tags = self.TAGS + ["v4.4.0.72"]
+    for source in ("v4.4.0.73", "v4.4.0.73 (beta)", "v4.4.0.72 (beta)", "v4.4.0.72 (beta 3)"):
+      with self.subTest(source=source):
+        with self.assertRaises(build_release.ReleasedVersionError):
+          build_release.resolve_version(source, tags)
+
+  def test_beta_of_released_stable_is_not_matched(self):
+    """出したのがベータだけなら、同じ版の正式版・ベータを出せる。"""
     tags = self.TAGS + ["v4.4.0.72", "v4.4.1.73-beta.001", "v4.4.1.73-beta.002"]
-    self.assertEqual(build_release.resolve_version("v4.4.0.72", tags), "v4.4.1.73 (beta 3)")
+    self.assertEqual(build_release.resolve_version("v4.4.1.73 (beta)", tags), "v4.4.1.73 (beta 3)")
+    self.assertEqual(build_release.resolve_version("v4.4.1.73", tags), "v4.4.1.73")
 
   def test_explicit_beta_uses_its_own_numbering(self):
     tags = self.TAGS + ["v4.4.0.72", "v4.4.1.73-beta.004"]
     self.assertEqual(build_release.resolve_version("v4.5.0.73 (beta)", tags), "v4.5.0.73 (beta 1)")
-    self.assertEqual(build_release.resolve_version("v4.4.0.72 (beta)", tags), "v4.4.0.72 (beta 21)")
+    self.assertEqual(build_release.resolve_version("v4.4.0.72 (beta)", self.TAGS), "v4.4.0.72 (beta 21)")
 
   def test_numbered_beta_is_kept(self):
     self.assertEqual(
@@ -85,6 +95,20 @@ class ResolveVersionTest(TempDirTestCase):
     )
     with self.assertRaises(ValueError):
       build_release.stamp_config('VERSION = "v1.0.0.1"\n', "v1.0.0.1", "2026/11/20")
+
+
+class CheckVersionTest(TempDirTestCase):
+  def _main(self, source, tags):
+    with mock.patch.object(build_release, "read_version", return_value=source),         mock.patch.object(build_release, "git_tags", return_value=tags),         mock.patch.object(build_release, "build") as build,         mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "", "GITHUB_OUTPUT": ""}),         mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+      code = build_release.main(["--check-version"])
+    build.assert_not_called()
+    return code
+
+  def test_unreleased_version_passes(self):
+    self.assertEqual(self._main("v4.4.1.73 (beta)", ["v4.4.0.72"]), 0)
+
+  def test_released_version_fails(self):
+    self.assertEqual(self._main("v4.4.0.72", ["v4.4.0.72"]), 1)
 
 
 class CommitDateTest(TempDirTestCase):
