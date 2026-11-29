@@ -2,6 +2,7 @@
 
 使い方（プロジェクトルートで実行）:
   python scripts/build_release.py --lock requirements.lock --out dist
+  python scripts/build_release.py --check-version   （版を決められるかだけを確かめる）
 
 作るもの:
   dist/tsumugium-<タグ名>.zip         zipの中は tsumugium-<タグ名>/ 以下にまとめる
@@ -10,9 +11,10 @@ zipには build-info.json（バージョン、チャンネル、タグ名、コ�
 
 config.py の VERSION には人が決めたことだけを書き、ベータ番号と LAST_UPDATED はここで決めて
 zipの中の config.py に書き込む（AGENTS.md「バージョン表記」）。
-  vX.X.X.XX         その正式版がまだ出ていなければ正式版。出ていれば（タグか下書きがある）、
-                    次のパッチ（3つ目と末尾を1つずつ上げる）のベータにする
+  vX.X.X.XX         正式版にする
   vX.X.X.XX (beta)  その版のベータにする
+どちらも、メジャー・マイナー・パッチ（先頭の X.X.X）が同じ正式版をもう出していたら（タグか下書きがある）、
+版を決めずにエラーにする。次の版を人が決めていないまま、勝手に別の版にしないため。
 ベータ番号は、その版のベータのタグの最大＋1。LAST_UPDATED はコミット日（日本時間）。
 --released-file には、出したReleaseのタグ名（下書きを含む）を1行に1つ書いたファイルを渡す。
 """
@@ -80,20 +82,24 @@ def parse_version(version: str) -> dict[str, str]:
   return {"version": version, "channel": "beta", "tag": f"{base}-beta.{int(beta):03d}"}
 
 
-def next_patch(base: str) -> str:
-  """vA.B.C.D の次のパッチ vA.B.(C+1).(D+1)。末尾は累積リリース回数なので、いっしょに上げる。"""
-  major, minor, patch, count = (int(part) for part in base[1:].split("."))
-  return f"v{major}.{minor}.{patch + 1}.{count + 1}"
+class ReleasedVersionError(ValueError):
+  """VERSION のメジャー・マイナー・パッチが、もう出した正式版と同じ。"""
+
+
+def semver(base: str) -> str:
+  """vA.B.C.D の先頭3つ（メジャー・マイナー・パッチ）vA.B.C。"""
+  return base.rsplit(".", 1)[0]
 
 
 def resolve_version(source: str, tags: list[str], released: list[str] = ()) -> str:
-  """config.py の VERSION と、あるタグ・出したReleaseから、配布物の版を決める。"""
+  """config.py の VERSION と、あるタグ・出したReleaseから、配布物の版を決める。
+
+  メジャー・マイナー・パッチが同じ正式版をもう出していたら ReleasedVersionError を投げる。
+  """
   match = SOURCE_VERSION_RE.fullmatch(source)
   if match is None:
     raise ValueError(f"VERSION の表記が規則に合いません: {source!r}")
   base, number = match.groups()
-  if number is not None:
-    return source
   betas: dict[str, int] = {}
   stables = set()
   for name in [*tags, *released]:
@@ -105,11 +111,21 @@ def resolve_version(source: str, tags: list[str], released: list[str] = ()) -> s
       stables.add(tag_base)
     else:
       betas[tag_base] = max(betas.get(tag_base, 0), int(beta))
+  same = sorted(stable for stable in stables if semver(stable) == semver(base))
+  if same:
+    major, minor, patch, _ = (int(part) for part in base[1:].split("."))
+    # 末尾は累積リリース回数なので、出した正式版の最大＋1
+    count = max(int(stable.rsplit(".", 1)[1]) for stable in stables) + 1
+    raise ReleasedVersionError(
+      f"config.py の VERSION（{source}）のメジャー・マイナー・パッチ {semver(base)} は、"
+      f"正式版 {', '.join(same)} としてもう出しています（下書きを含む）。"
+      f"VERSION を次に出す版（パッチなら v{major}.{minor}.{patch + 1}.{count} (beta)、"
+      f"マイナーなら v{major}.{minor + 1}.0.{count} (beta)）にしてください"
+    )
+  if number is not None:
+    return source
   if not source.endswith("(beta)"):
-    if base not in stables:
-      return base
-    while base in stables:
-      base = next_patch(base)
+    return base
   return f"{base} (beta {betas.get(base, 0) + 1})"
 
 
@@ -248,13 +264,27 @@ def main(argv: list[str] | None = None) -> int:
     "--released-file",
     help="出したReleaseのタグ名（下書きを含む）を1行に1つ書いたファイル。省くとタグだけで決める",
   )
+  parser.add_argument(
+    "--check-version",
+    action="store_true",
+    help="配布物は作らず、VERSION から版を決められるか（出した正式版と重ならないか）だけを確かめる",
+  )
   args = parser.parse_args(argv)
 
   released = []
   if args.released_file:
     released = Path(args.released_file).read_text(encoding="utf-8").split()
+  try:
+    version = resolve_version(read_version(ROOT / "config.py"), git_tags(ROOT), released)
+  except ValueError as error:
+    # GitHub Actions では、ジョブの一覧にも出るよう注釈にする
+    prefix = "::error::" if os.environ.get("GITHUB_ACTIONS") == "true" else "エラー: "
+    print(f"{prefix}{error}", file=sys.stderr)
+    return 1
+  if args.check_version:
+    print(f"バージョン: {version}")
+    return 0
   commit = current_commit(ROOT)
-  version = resolve_version(read_version(ROOT / "config.py"), git_tags(ROOT), released)
   zip_path, sha_path, info = build(
     ROOT,
     Path(args.out),
