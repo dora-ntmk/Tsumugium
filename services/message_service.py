@@ -12,6 +12,19 @@ from services.error_notification_service import ensure_error_notifier
 TTS_FILE_PREFIX_RE = re.compile(r"!(?:tts|t)\s+(?P<text>\S.*)", re.DOTALL)
 
 
+# Discordの「配信をリクエスト」で送られるメッセージの activity.type。
+# 相手へのメンションだけの文になるので、単体メンションでの接続の切り替えと取り違えないようにする。
+STREAM_REQUEST_ACTIVITY_TYPE = 6
+
+
+def is_stream_request(message) -> bool:
+  """「配信をリクエスト」で送られたメッセージならTrueを返す。"""
+  activity = getattr(message, "activity", None)
+  if not isinstance(activity, dict):
+    return False
+  return activity.get("type") == STREAM_REQUEST_ACTIVITY_TYPE
+
+
 def parse_tts_file_command(content: str) -> str | None:
   """`!t`・`!tts`のあとの文章を返す。当てはまらなければNoneを返す。"""
   match = TTS_FILE_PREFIX_RE.fullmatch(content.strip())
@@ -68,7 +81,7 @@ class MessageService:
       )
       return
 
-    if message.guild is not None:
+    if message.guild is not None and not is_stream_request(message):
       bot_id = self.client.user.id
       if message.content.strip() in (f'<@{bot_id}>', f'<@!{bot_id}>'):
         if self.connection_service is not None:

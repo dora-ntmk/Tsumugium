@@ -42,6 +42,7 @@ def make_message(
     silent=False,
     in_voice=True,
     in_guild=True,
+    activity=None,
 ):
   voice_client = (
     SimpleNamespace(channel=SimpleNamespace(id=DUMMY_VOICE_CHANNEL_ID))
@@ -59,6 +60,7 @@ def make_message(
     author=SimpleNamespace(id=DUMMY_USER_ID, bot=bot),
     content=content,
     flags=SimpleNamespace(silent=silent),
+    activity=activity,
   )
 
 
@@ -178,6 +180,30 @@ class HandleTest(MessageServiceTestCase):
         await service.handle(message)
         self.connection_service.handle_mention_toggle.assert_awaited_once_with(message)
     self.speech_service.add_message.assert_not_called()
+
+  async def test_stream_request_mention_does_not_toggle_connection(self):
+    # 「配信をリクエスト」（activity.type=6）はメンションだけの文でも接続を切り替えず、
+    # ふつうのメッセージとして読み上げる
+    service = self.make_service()
+    message = make_message(
+      DUMMY_VOICE_CHANNEL_ID,
+      f"<@{DUMMY_BOT_USER_ID}>",
+      activity={"type": 6},
+    )
+    await service.handle(message, received_at=12.5)
+    self.connection_service.handle_mention_toggle.assert_not_awaited()
+    self.speech_service.add_message.assert_called_once_with(message, received_at=12.5)
+
+  async def test_other_activity_mention_still_toggles_connection(self):
+    service = self.make_service()
+    message = make_message(
+      OTHER_CHANNEL_ID,
+      f"<@{DUMMY_BOT_USER_ID}>",
+      in_voice=False,
+      activity={"type": 1, "party_id": "dummy"},
+    )
+    await service.handle(message)
+    self.connection_service.handle_mention_toggle.assert_awaited_once_with(message)
 
 
 if __name__ == "__main__":
