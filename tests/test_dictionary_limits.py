@@ -24,8 +24,9 @@ class RepositoryLimitTest(TempDirTestCase):
   """DictionaryRepository が、書き込む前に上限を確かめる。"""
 
   def setUp(self):
+    super().setUp()
     self.notifier = RecordingNotifier()
-    self.repo = DictionaryRepository(self.tmp_path('dict.db'), self.notifier)
+    self.repo =DictionaryRepository(self.tmp_path('dict.db'), self.notifier)
     self.addCleanup(self.repo.close)
 
   def test_add_reading_rejects_too_long_word(self):
@@ -108,7 +109,9 @@ class DictManagerLimitTest(TempDirTestCase):
   """コマンドが分岐できるよう、読み方の長さのエラーと上限のエラーを分ける。"""
 
   def setUp(self):
+    super().setUp()
     self.manager = DictManager(self.tmp_path('dict.db'), RecordingNotifier())
+    self.addCleanup(self.manager.close)
 
   def test_add_reports_limit_error_for_too_long_word(self):
     word = 'あ' * (dict_repo.MAX_WORD_LENGTH + 1)
@@ -125,8 +128,8 @@ class DictManagerLimitTest(TempDirTestCase):
     text = '# exported_test.dict\nねこ,にゃん\nいぬ,わん\n'
     with mock.patch.object(dict_repo, 'MAX_ENTRIES_PER_GUILD', 2):
       self.manager.import_data(DUMMY_GUILD_ID, text.encode('utf-8'))
-    with self.assertRaises(dict_repo.DictionaryLimitError):
-      self.manager.import_data(DUMMY_GUILD_ID, 'とり,ぴよ\n'.encode('utf-8'))
+      with self.assertRaises(dict_repo.DictionaryLimitError):
+        self.manager.import_data(DUMMY_GUILD_ID, 'とり,ぴよ\n'.encode('utf-8'))
 
 
 class TransferWordLengthTest(unittest.TestCase):

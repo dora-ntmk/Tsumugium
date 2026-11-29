@@ -50,8 +50,10 @@ def rejects_private_message(command) -> bool:
 
 class DictCommandGuardTest(TempDirTestCase):
   def setUp(self):
+    super().setUp()
     self.notifier = RecordingNotifier()
     self.dict_manager = DictManager(self.tmp_path('dict.db'), self.notifier)
+    self.addCleanup(self.dict_manager.close)
     self.tree = RecordingTree()
     WordDict(
       None,
