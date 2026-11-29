@@ -308,7 +308,7 @@ Bot からのメッセージは通常 TTS をスキップするが、sounddict �
 `/dict`・`/sounddict` グループはサーバーの中でだけ使う（グループを `guild_only=True` で登録し、サーバー外のコマンド一覧に出さない）。Discordはこれを command sync のときだけ見て実行時は強制しないので、`add`・`del`・`view` は実行時の check（`word_dict.require_guild`）でも `ctx.guild` の無いものを `NoPrivateMessage` で断り、「サーバーの中で使ってください」を実行者にだけ見える形で返す。空の `has_permissions()` は常に通るだけで何も確かめないため使わない。権限は上の表のまま（`export`・`import` の `manage_guild` を除いて全員）。
 
 メッセージトリガー:
-- `@Bot` 単体メンション: VC接続トグル
+- `@Bot` 単体メンション: VC接続トグル。ただし、Discordの「配信をリクエスト」で送られたメッセージ（`message.activity`の`type`が6。`is_stream_request()`）はメンションだけの文でもトグルせず、ふつうのメッセージとして扱う
 - `s`: 現在再生中をスキップ
 - `c`: 読み上げキューをすべてクリア（`/clear instant:True` と同じ）。クリアのたびに`GuildSession.clear_generation`を上げ、クリアの時点で音声を生成中だったメッセージも読み上げない
 - `!s `・`!skip ` プレフィックスまたは silent フラグ: 読み上げをスキップ
