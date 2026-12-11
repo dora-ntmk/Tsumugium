@@ -22,6 +22,7 @@ flowchart LR
     UserRepo["UserConfigRepository"]
     Announcement["AnnouncementService"]
     AnnouncementRepo["AnnouncementRepository"]
+    SupportRepo["SupportRepository"]
     StreamingSetting["StreamingSettingService"]
     BotSettingRepo["BotSettingRepository"]
     Voicevox["VoicevoxClient"]
@@ -47,6 +48,8 @@ flowchart LR
     Cogs --> Announcement
     Announcement --> AnnouncementRepo
     AnnouncementRepo --> ConfigDB
+    Cogs --> SupportRepo
+    SupportRepo --> ConfigDB
     Cogs --> StreamingSetting
     StreamingSetting --> BotSettingRepo
     StreamingSetting --> Voicevox

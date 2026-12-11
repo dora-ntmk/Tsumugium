@@ -14,6 +14,7 @@ from cogs.general_cog import GeneralCog
 from cogs.lifecycle_cog import LifecycleCog
 from cogs.operator_cog import OperatorCog
 from cogs.playback_cog import PlaybackCog
+from cogs.support_cog import SupportCog
 from cogs.user_cog import UserCog
 from config import (
   BACKUP_DIR,
@@ -36,6 +37,7 @@ from config import (
 from repositories.announcement_repository import AnnouncementRepository
 from repositories.bot_setting_repository import BotSettingRepository
 from repositories.guild_config_repository import GuildConfigRepository
+from repositories.support_repository import SupportRepository
 from repositories.user_config_repository import UserConfigRepository
 from services.announcement_service import AnnouncementService
 from services.connection_service import ConnectionService
@@ -121,6 +123,7 @@ server_config = GuildConfigRepository(
 # 運営者からのお知らせ。サーバー設定と同じ config.db に置く
 announcement_repository = AnnouncementRepository(SERVER_CONFIG_DB)
 announcement_service = AnnouncementService(announcement_repository)
+support_repository = SupportRepository(SERVER_CONFIG_DB)
 # ストリーミングの設定は運営者が /synthesis set で決め、config.db に保存する。
 # 前の版で .env に書いていた値は、ここで一度だけ取り込む
 bot_setting_repository = BotSettingRepository(SERVER_CONFIG_DB)
@@ -146,6 +149,7 @@ sound_boards = UpdateSoundBoards(
 )
 client.register_closeable(server_config)
 client.register_closeable(announcement_repository)
+client.register_closeable(support_repository)
 client.register_closeable(bot_setting_repository)
 client.register_closeable(dict_manager)
 client.register_closeable(user_config)
@@ -246,6 +250,12 @@ operator_cog = OperatorCog(
 announcement_cog = AnnouncementCog(
   tree,
   announcement_service,
+  OPERATOR_USER_IDS,
+  error_notifier,
+)
+support_cog = SupportCog(
+  tree,
+  support_repository,
   OPERATOR_USER_IDS,
   error_notifier,
 )

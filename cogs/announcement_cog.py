@@ -55,8 +55,18 @@ class AnnouncementForm:
 
 
 class AnnouncementModal(discord.ui.Modal):
-  def __init__(self, cog, form: AnnouncementForm, source: "AnnouncementConfirm | None" = None):
-    if form.announcement_id is None:
+  def __init__(
+      self,
+      cog,
+      form: AnnouncementForm,
+      source: "AnnouncementConfirm | None" = None,
+      *,
+      modal_title: str | None = None,
+      error_context: str = "announce modal",
+  ):
+    if modal_title is not None:
+      title = modal_title
+    elif form.announcement_id is None:
       title = "お知らせを追加"
     else:
       title = f"お知らせを編集（ID {form.announcement_id}）"
@@ -70,6 +80,7 @@ class AnnouncementModal(discord.ui.Modal):
     self.form = form
     # 「内容を変更する」から開いたときの、元の確認
     self.source = source
+    self.error_context = error_context
     self.title_input = discord.ui.TextInput(
       style=discord.TextStyle.short,
       default=form.title or None,
@@ -127,7 +138,7 @@ class AnnouncementModal(discord.ui.Modal):
     await self.cog.submit(interaction, self)
 
   async def on_error(self, interaction: discord.Interaction, error: Exception) -> None:
-    await self.cog.report_error(interaction, error, "announce modal")
+    await self.cog.report_error(interaction, error, self.error_context)
 
 
 class RetryView(discord.ui.LayoutView):
@@ -136,12 +147,19 @@ class RetryView(discord.ui.LayoutView):
   make_layout(view=...) で理由の枠を作ったあとに add_button() を呼び、枠の外（下）にボタンを置く。
   """
 
-  def __init__(self, cog, form: AnnouncementForm, source: "AnnouncementConfirm | None" = None):
+  def __init__(
+      self,
+      cog,
+      form: AnnouncementForm,
+      source: "AnnouncementConfirm | None" = None,
+      *,
+      button_label: str = "入力し直す",
+  ):
     super().__init__(timeout=FORM_TIMEOUT_SECONDS)
     self.cog = cog
     self.form = form
     self.source = source
-    self.retry = discord.ui.Button(label="入力し直す", style=discord.ButtonStyle.primary)
+    self.retry = discord.ui.Button(label=button_label, style=discord.ButtonStyle.primary)
     self.retry.callback = self._retry
 
   def add_button(self) -> None:
@@ -151,7 +169,7 @@ class RetryView(discord.ui.LayoutView):
     if not self.cog.is_operator(interaction.user):
       await self.cog.deny(interaction)
       return
-    await interaction.response.send_modal(AnnouncementModal(self.cog, self.form, self.source))
+    await interaction.response.send_modal(self.cog.create_modal(self.form, self.source))
 
 
 class ConfirmView(discord.ui.LayoutView):
@@ -183,7 +201,9 @@ class ConfirmView(discord.ui.LayoutView):
     await self.confirm.expire()
 
   async def on_error(self, interaction: discord.Interaction, error: Exception, item) -> None:
-    await self.confirm.cog.report_error(interaction, error, "announce confirm")
+    await self.confirm.cog.report_error(
+      interaction, error, getattr(self.confirm, "error_context", "announce confirm")
+    )
 
 
 class AnnouncementConfirm:
@@ -347,6 +367,9 @@ class AnnouncementCog:
 
   def is_operator(self, user) -> bool:
     return user.id in self.operator_user_ids
+
+  def create_modal(self, form: AnnouncementForm, source=None) -> AnnouncementModal:
+    return AnnouncementModal(self, form, source)
 
   async def deny(self, interaction) -> None:
     layout = make_layout(

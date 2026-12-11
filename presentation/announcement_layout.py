@@ -9,7 +9,13 @@ import io
 import discord
 
 from models.announcement import Announcement
-from presentation.layouts import LayoutMessage
+from presentation.embeds import EmbedType
+from presentation.layouts import LayoutMessage, make_layout
+
+SUPPORT_FOOTER = (
+  "-# このbotは [Tsumugium](https://github.com/dora-ntmk/Tsumugium) を使用して構築されています。\n"
+  "-# Tsumugium由来の問題と思われるものは、 [TsumugiumのIssue](https://github.com/dora-ntmk/Tsumugium/issues) にお寄せください"
+)
 
 
 def _image_filename(announcement: Announcement) -> str:
@@ -70,4 +76,32 @@ def add_announcements(
     _add_announcement(layout, announcement, include_images=include_images)
   if hidden_count > 0:
     layout.add_item(discord.ui.TextDisplay(f"-# ほか{hidden_count}件のお知らせがあります"))
+  return layout
+
+
+def make_support_layout(
+    support: Announcement | None,
+    *,
+    header: str | None = None,
+    include_images: bool = True,
+    view: discord.ui.LayoutView | None = None,
+) -> LayoutMessage:
+  """サポート表示（/support と /support-admin edit の確認・完了）を作る。"""
+  if support is None:
+    return make_layout(
+      "サポート",
+      SUPPORT_FOOTER,
+      layout_type=EmbedType.INFO,
+      header=header,
+      view=view,
+    )
+  layout = make_layout(
+    "サポート",
+    layout_type=EmbedType.INFO,
+    header=header,
+    view=view,
+  )
+  add_announcements(layout, [support], include_images=include_images)
+  layout.add_item(discord.ui.Separator())
+  layout.add_item(discord.ui.TextDisplay(SUPPORT_FOOTER))
   return layout
