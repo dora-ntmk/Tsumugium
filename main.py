@@ -16,6 +16,7 @@ from cogs.operator_cog import OperatorCog
 from cogs.playback_cog import PlaybackCog
 from cogs.user_cog import UserCog
 from config import (
+  BACKUP_DIR,
   DEFAULT_SPEAKER,
   DICT_DB,
   DISCORD_BOT_TOKEN,
@@ -130,7 +131,11 @@ streaming_setting = StreamingSettingService(
 )
 streaming_setting.load()
 dict_manager = DictManager(DICT_DB, error_notifier)
-user_config = UserConfigRepository(USER_CONFIG_DB)
+user_config = UserConfigRepository(
+  USER_CONFIG_DB,
+  backup_dir=BACKUP_DIR,
+  error_notifier=error_notifier,
+)
 user_reading_service = UserReadingService(user_config)
 sound_dict = SoundDict(dict_manager)
 sound_boards = UpdateSoundBoards(
@@ -255,6 +260,8 @@ lifecycle_cog = LifecycleCog(
   ready_state=ready_state,
   update_watch=update_watch,
   reconnect_service=reconnect_service,
+  user_config=user_config,
+  user_reading_service=user_reading_service,
 )
 
 setting = Setting(
