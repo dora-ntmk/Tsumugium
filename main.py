@@ -155,6 +155,7 @@ voice_service = VoiceService(
   client,
   discord_soundboard_client,
   error_notifier,
+  server_config=server_config,
 )
 speech_service = SpeechService(
   voicevox_client,

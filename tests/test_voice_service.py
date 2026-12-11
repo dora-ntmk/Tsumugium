@@ -281,3 +281,95 @@ class StreamingPlaybackTest(TempDirTestCase, unittest.IsolatedAsyncioTestCase):
     self.assertLess(audio.playback_wait_seconds, 4.0)
     self.voice_client.after(None)
     await asyncio.sleep(0.05)
+
+
+class VoicePermissionAndMuteTest(TempDirTestCase, unittest.IsolatedAsyncioTestCase):
+  """再生直前の発言権・ミュートチェックと、Soundboard 403/権限不足時の挙動。"""
+
+  async def asyncSetUp(self):
+    self.notifier = RecordingNotifier()
+    self.soundboard_client = SimpleNamespace(play=mock.AsyncMock())
+    self.text_perms = SimpleNamespace(view_channel=True, send_messages=True)
+    self.text_channel = SimpleNamespace(
+      id=999,
+      mention="<#text>",
+      permissions_for=lambda m: self.text_perms,
+      send=mock.AsyncMock(),
+    )
+    self.server_config = SimpleNamespace(get=lambda guild_id, key: 999)
+    self.service = VoiceService(
+      client=SimpleNamespace(loop=asyncio.get_running_loop()),
+      soundboard_client=self.soundboard_client,
+      error_notifier=self.notifier,
+      server_config=self.server_config,
+    )
+    self.vc_perms = SimpleNamespace(connect=True, speak=True, use_soundboard=True)
+    self.voice_channel = SimpleNamespace(
+      id=444,
+      mention="<#vc>",
+      permissions_for=lambda m: self.vc_perms,
+    )
+    self.voice_client = PlayingVoiceClient()
+    self.voice_client.channel = self.voice_channel
+    self.bot_member = SimpleNamespace(bot=True, voice=None)
+    self.guild = SimpleNamespace(
+      id=DUMMY_GUILD_ID,
+      me=self.bot_member,
+      voice_client=self.voice_client,
+      get_channel=lambda cid: self.text_channel if cid == 999 else None,
+    )
+
+  def _make_wav(self, name):
+    path = self.tmp_path("tmp", name)
+    with open(path, "wb") as file:
+      file.write(b"RIFF")
+    return path
+
+  async def test_play_skips_and_removes_wav_when_unspeakable_or_muted(self):
+    for setup in (
+        lambda: setattr(self.vc_perms, "speak", False),
+        lambda: (
+          setattr(self.vc_perms, "speak", True),
+          setattr(self.bot_member, "voice", SimpleNamespace(mute=True, suppress=False)),
+        ),
+    ):
+      setup()
+      path = self._make_wav("skip.wav")
+      self.voice_client.source = None
+      with mock.patch("services.voice_service.discord.FFmpegOpusAudio") as ffmpeg:
+        ffmpeg.from_probe = mock.AsyncMock(return_value=mock.Mock())
+        await self.service.play(self.guild, path, 1)
+      self.assertIsNone(self.voice_client.source)
+      self.assertFalse(os.path.exists(path))
+
+  async def test_soundboard_permission_missing_notifies_once_without_error_dm(self):
+    self.vc_perms.use_soundboard = False
+    await self.service._play_soundboard(self.guild, DUMMY_SOUND_ID)
+    await self.service._play_soundboard(self.guild, DUMMY_SOUND_ID)
+    self.soundboard_client.play.assert_not_awaited()
+    self.assertEqual(self.notifier.exceptions, [])
+    self.text_channel.send.assert_awaited_once()
+    content = self.text_channel.send.await_args.kwargs["view"].children[0].children[0].content
+    self.assertEqual(
+      content,
+      "## サウンドボードの権限不足\n<#vc> でサウンドボードを使用する権限がありません",
+    )
+
+  async def test_soundboard_403_notifies_once_without_error_dm(self):
+    # status属性を持つ例外を送出
+    err = Exception("Forbidden")
+    err.status = 403
+    self.soundboard_client.play.side_effect = err
+
+    await self.service._play_soundboard(self.guild, DUMMY_SOUND_ID)
+    await self.service._play_soundboard(self.guild, DUMMY_SOUND_ID)
+    self.assertEqual(self.notifier.exceptions, [])
+    self.text_channel.send.assert_awaited_once()
+
+  async def test_soundboard_500_still_reports_exception(self):
+    err = RuntimeError("server error")
+    err.status = 500
+    self.soundboard_client.play.side_effect = err
+    await self.service._play_soundboard(self.guild, DUMMY_SOUND_ID)
+    self.assertEqual(len(self.notifier.exceptions), 1)
+    self.text_channel.send.assert_not_awaited()
