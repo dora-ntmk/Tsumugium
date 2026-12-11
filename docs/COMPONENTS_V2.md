@@ -25,18 +25,19 @@ Botが出すメッセージを、表示の形式（テキスト・Embed・Compon
 | 音声辞書（`/sounddict`） | 0 | 9 | 0 | 9 | 0.0% |
 | サーバー設定（`/setting`） | 0 | 24 | 0 | 24 | 0.0% |
 | ユーザー設定（`/user-reading`） | 0 | 4 | 0 | 4 | 0.0% |
-| 一般（`/version`） | 0 | 1 | 0 | 1 | 0.0% |
+| 一般（`/version`・`/support`） | 0 | 1 | 1 | 2 | 50.0% |
 | 共通のエラー応答 | 0 | 2 | 0 | 2 | 0.0% |
 | 再起動・再接続 | 0 | 2 | 0 | 2 | 0.0% |
 | サーバー退出 | 1 | 0 | 0 | 1 | 0.0% |
 | 運営者: お知らせ（`/announce`） | 0 | 0 | 16 | 16 | 100.0% |
+| 運営者: サポート管理（`/support-admin`） | 0 | 0 | 13 | 13 | 100.0% |
 | 運営者: ストリーミング合成の設定（`/synthesis view`・`set`・`reset`） | 0 | 0 | 5 | 5 | 100.0% |
 | 運営者: 生成の記録（`/synthesis log`・自動送信） | 2 | 0 | 5 | 7 | 71.4% |
 | 運営者: 更新の知らせ・更新ボタン・`/update` | 3 | 0 | 22 | 25 | 88.0% |
 | 運営者: エラー通知 | 0 | 1 | 0 | 1 | 0.0% |
-| **合計** | **12** | **65** | **56** | **133** | **42.1%** |
+| **合計** | **12** | **65** | **70** | **147** | **47.6%** |
 
-テキストを移し替えの対象から外し、Embedとv2だけで数えると、交換率は 56 / 121 = **46.3%** です。
+テキストを移し替えの対象から外し、Embedとv2だけで数えると、交換率は 70 / 135 = **51.9%** です。
 
 ---
 
@@ -202,7 +203,13 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 
 ---
 
-## Components v2（56）
+## Components v2（70）
+
+### 一般（1）
+
+| 見出し | 枠の色 | 場面 | 場所 |
+|---|---|---|---|
+| サポート（文面＋Tsumugiumクレジット） | 青 | `/support`（設定済み・未設定） | [support_cog.py:304](../cogs/support_cog.py#L304)・[announcement_layout.py:82](../presentation/announcement_layout.py#L82) |
 
 ### VCへの接続・切断（8）
 
@@ -290,6 +297,24 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 | お知らせの一覧 | `/announce list` | [announcement_cog.py:486](../cogs/announcement_cog.py#L486) |
 | お知らせを削除しました | `/announce del` | [announcement_cog.py:625](../cogs/announcement_cog.py#L625) |
 | プレビュー | `/announce preview` | [announcement_cog.py:663](../cogs/announcement_cog.py#L663) |
+
+### 運営者: サポート管理（13）
+
+| 見出し | 場面 | 場所 |
+|---|---|---|
+| サポート（Bot運営者専用コマンドです） | 運営者以外がコマンド・ボタンを使った | [support_cog.py:216](../cogs/support_cog.py#L216) |
+| サポート（入力の誤り＋やり直すボタン） | Modalの入力に誤りがある | [support_cog.py:268](../cogs/support_cog.py#L268) |
+| サポート（画像を読み込めない＋やり直すボタン） | 画像のダウンロードに失敗した | [support_cog.py:276](../cogs/support_cog.py#L276) |
+| サポート（サポート文面は設定されていません） | `/support-admin del`で未設定 | [support_cog.py:360](../cogs/support_cog.py#L360) |
+| サポート（内部エラー） | 想定外の例外 | [support_cog.py:235](../cogs/support_cog.py#L235) |
+| 確認（プレビュー＋送信する・内容を変更する・破棄する） | Modalを送信した | [support_cog.py:285](../cogs/support_cog.py#L285) |
+| サポート文面を設定（更新）しました | 「送信する」 | [support_cog.py:139](../cogs/support_cog.py#L139) |
+| サポート文面を設定（更新）できませんでした＋もう一度やり直してください | 保存時の再確認で断った | [support_cog.py:118](../cogs/support_cog.py#L118) |
+| サポート文面を破棄しました | 「破棄する」 | [support_cog.py:155](../cogs/support_cog.py#L155) |
+| 内容を変更しました | 「内容を変更する」で新しい確認を出した | [support_cog.py:162](../cogs/support_cog.py#L162) |
+| 確認の期限が切れました | 15分押されなかった | [support_cog.py:171](../cogs/support_cog.py#L171) |
+| サポート（この確認はもう使えません） | 終わった確認のボタンが押された | [support_cog.py:101](../cogs/support_cog.py#L101) |
+| サポート文面を削除しました | `/support-admin del` | [support_cog.py:362](../cogs/support_cog.py#L362) |
 
 ---
 

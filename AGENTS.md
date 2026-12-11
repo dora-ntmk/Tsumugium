@@ -35,6 +35,7 @@ VOICEVOXを使ったDiscordテキスト読み上げBot。
 | `cogs/user_cog.py` | DMを含むユーザー単位設定コマンドを登録する層 |
 | `cogs/operator_cog.py` | Botの運営者（`OPERATOR_USER_ID`）だけが使うコマンドを登録する層。`/synthesis`グループ（`view`・`set`・`reset`・`log`）・`/update` |
 | `cogs/announcement_cog.py` | 運営者だけが使う`/announce`コマンド群と、お知らせを入力するModal・入力し直すボタン・保存する前の確認（送信する・内容を変更する・破棄する）を登録する層 |
+| `cogs/support_cog.py` | 全ユーザー向けの`/support`と、運営者だけが使う`/support-admin`コマンド群（`edit`・`del`）を登録する層 |
 | `clients/voicevox_client.py` | 再利用可能な非同期HTTPセッションでVOICEVOX生成とWAV保存を担当 |
 | `clients/discord_soundboard_client.py` | Discord Soundboard一覧取得・再生APIを担当する非同期HTTPクライアント |
 | `clients/managed_discord_client.py` | Bot終了時に、登録した終了前の処理（VCから抜けるなど）を動かしてから、外部HTTP・SQLiteリソースを閉じるDiscord Client。SIGTERM・SIGINTを受けたらDiscordとの接続を閉じてから終わる |
@@ -45,12 +46,13 @@ VOICEVOXを使ったDiscordテキスト読み上げBot。
 | `repositories/dictionary_repository.py` | `dict.db`のSQLite操作と前処理用`DictionarySnapshot`の生成 |
 | `repositories/soundboard_cache_repository.py` | `soundboards.db`のSQLite操作とサウンド一覧同期 |
 | `repositories/announcement_repository.py` | `config.db`の`announcements`表（運営者からのお知らせ）のSQLite操作 |
+| `repositories/support_repository.py` | `config.db`の`support_message`表（`/support`の運営者文面）のSQLite操作 |
 | `repositories/bot_setting_repository.py` | `config.db`の`bot_settings`表（運営者が決めるBot全体の設定。キーと値）のSQLite操作 |
 | `repositories/user_config_repository.py` | `users.db`のユーザー読みと、準備領域であるユーザー別個人辞書を管理するRepository |
 | `setting.py` | `/setting` コマンド群（サーバー管理者向け設定変更） |
 | `presentation/embeds.py` | Discord Embedの共通ひな形（色・タイトル・本文）。色は`embed_color()`でComponents v2の枠と共有する |
 | `presentation/layouts.py` | Components v2（`LayoutView`）のメッセージの共通ひな形。`make_embed`と同じく、色の付いた枠に見出しと本文を入れるだけで、中の部品は呼び出し側が足す |
-| `presentation/announcement_layout.py` | 運営者からのお知らせ（区切り線・各お知らせの文・リンクボタン・画像）を、`make_layout`で作った枠に足す |
+| `presentation/announcement_layout.py` | 運営者からのお知らせ（区切り線・各お知らせの文・リンクボタン・画像）と`/support`のレイアウトを、`make_layout`で作った枠に足す |
 | `presentation/generation_log_format.py` | 生成の記録の集計の文・一覧のtxtファイル（`build_log_file()`）と、集計を載せたComponents v2のメッセージ（`make_log_layout()`）。`/synthesis log`と自動送信で共有する |
 | `presentation/error_handler.py` | コマンド実行時の共通エラー応答 |
 | `models/audio_item.py` | 再生キュー要素（`TTSItem` / `SoundboardItem`）の型定義 |
@@ -113,6 +115,23 @@ CREATE TABLE announcements (
 ```
 
 Botの運営者が全サーバーに向けて出すお知らせ。サーバー設定と同じ`config.db`に置き、`AnnouncementRepository`が別の接続で扱う（既存の定時バックアップで守られる）。`expires_at`がNULLなら恒久、値があれば期間限定。期限が過ぎた行は起動時とお知らせを追加したときに消す。
+
+### config.db — `support_message`
+
+```sql
+CREATE TABLE support_message (
+    id          INTEGER PRIMARY KEY CHECK (id = 1),
+    title       TEXT    NOT NULL,              -- 100文字まで
+    body        TEXT    NOT NULL,              -- 500文字まで
+    image       BLOB    DEFAULT NULL,          -- PNG・JPEG・GIF・WebP、5MBまで
+    image_name  TEXT    DEFAULT NULL,          -- image.<拡張子>（拡張子は中身から決める）
+    link_url    TEXT    DEFAULT NULL,          -- http・httpsだけ
+    link_label  TEXT    DEFAULT NULL,          -- NULL=「詳しくはこちら」
+    updated_at  INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
+)
+```
+
+`/support`で全サーバー・DM共通に表示する運営者からの恒久サポート文面。常に`id = 1`の1行のみを保持し、`SupportRepository`が別の接続で扱う（既存の定時バックアップで守られる）。
 
 ### config.db — `bot_settings`
 
@@ -264,6 +283,9 @@ Bot からのメッセージは通常 TTS をスキップするが、sounddict �
 | `/join` | — | VCにいるユーザー |
 | `/leave` | — | VCにいるユーザー |
 | `/version` | — | 全員 |
+| `/support` | — | 全員（DM可・公開応答） |
+| `/support-admin edit` | `remove_image: bool`（中身はModalで設定・編集） | `OPERATOR_USER_ID`に書いた人だけ（BotとのDMだけ） |
+| `/support-admin del` | — | 同上 |
 | `/clear` | `instant: bool` | 全員 |
 | `/user-reading` | `reading: str (1〜50文字)` | 全員（DM可・ephemeral応答） |
 | `/user-reading-reset` | — | 全員（DM可・ephemeral応答） |
@@ -351,13 +373,13 @@ Bot からのメッセージは通常 TTS をスキップするが、sounddict �
   - `discord.File`は一度しか送れないので、運営者ごとにメッセージを作り直す。1人に送れなくても、ほかの人へは送る。送れなかった記録は送り直さない。
 - 両Clientは`aiohttp.ClientSession`を初回通信時に生成して再利用する。通常実行経路で同期`requests`は使用しない。
 - `VoiceService`と`UpdateSoundBoards`はHTTPのURL・認証方法を知らず、Clientのメソッドだけを呼ぶ。
-- Bot終了時は`ManagedDiscordClient.close()`がHTTPセッションと6つのSQLite接続（`config.db`は設定・お知らせ・Bot全体の設定の3つ）を閉じる。
+- Bot終了時は`ManagedDiscordClient.close()`がHTTPセッションと7つのSQLite接続（`config.db`は設定・お知らせ・サポート文面・Bot全体の設定の4つ）を閉じる。
 
 ---
 
 ## Components v2への移行（`presentation/layouts.py`）
 
-Embedで送っているメッセージを、Components v2（`discord.ui.LayoutView`）へ順に移す。`ConnectionService`が送るメッセージ（接続・切断・自動退出・権限エラー・接続失敗）、`cogs/announcement_cog.py`が送るメッセージ（`/announce`の応答・確認・エラー・入力し直すボタン・一覧・削除）、`UpdateWatchService`が送るメッセージ（更新の結果・自動更新の注意・新しいバージョンのお知らせと更新ボタン・ボタンを押したあとの書き換え）と`/update`・`/synthesis view`・`set`・`reset`・`log`の応答、生成の記録の自動送信はすべてv2にした。ほか（`ReconnectService`の再起動の知らせ・再接続、`presentation/error_handler.py`のエラー応答など）は当面Embedのまま残す。どの形式で送っているかの一覧は[`docs/COMPONENTS_V2.md`](docs/COMPONENTS_V2.md)にまとめ、メッセージを足したり移したりしたら直す。
+Embedで送っているメッセージを、Components v2（`discord.ui.LayoutView`）へ順に移す。`ConnectionService`が送るメッセージ（接続・切断・自動退出・権限エラー・接続失敗）、`cogs/announcement_cog.py`が送るメッセージ（`/announce`の応答・確認・エラー・入力し直すボタン・一覧・削除）、`cogs/support_cog.py`が送るメッセージ（`/support`・`/support-admin`の応答・確認・エラー・やり直すボタン・削除）、`UpdateWatchService`が送るメッセージ（更新の結果・自動更新の注意・新しいバージョンのお知らせと更新ボタン・ボタンを押したあとの書き換え）と`/update`・`/synthesis view`・`set`・`reset`・`log`の応答、生成の記録の自動送信はすべてv2にした。ほか（`ReconnectService`の再起動の知らせ・再接続、`presentation/error_handler.py`のエラー応答など）は当面Embedのまま残す。どの形式で送っているかの一覧は[`docs/COMPONENTS_V2.md`](docs/COMPONENTS_V2.md)にまとめ、メッセージを足したり移したりしたら直す。
 
 - **新しいコマンドとメッセージは、基本的にComponents v2（`make_layout()`）で作る。** Embed（`make_embed()`）で作るのは、v2では表せないなど理由があるときだけにする。既存のコマンドに新しいメッセージを足すときも、そのコマンドがEmbedのままならv2へ移すことを考える。
 - Embedで送った前の版のメッセージを、あとからv2へ書き換えるときは、`edit(embed=None, view=layout.view)`のように`embed=None`を渡す（`content`・`embed`が残っているとv2にできない）。
