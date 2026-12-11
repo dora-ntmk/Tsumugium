@@ -96,7 +96,7 @@ class SpeechService:
     if self.user_reading_service is not None:
       for user in mentions:
         user_readings[str(user.id)] = (
-          self.user_reading_service.get_reading(user)
+          self.user_reading_service.get_reading(guild.id, user)
         )
     result = self.dict_manager.preprocess_text(
       text,
