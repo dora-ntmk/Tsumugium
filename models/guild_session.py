@@ -25,3 +25,7 @@ class GuildSession:
   current_message_id: int | None = None
   # 削除されたメッセージID。挿入順を保持し、上限超過時は古いものから捨てる
   cancelled_message_ids: OrderedDict[int, None] = field(default_factory=OrderedDict)
+  # サーバーミュート／ステージsuppressによる読み上げ停止を通知済みか（解除・退出・VC移動で戻す）
+  muted_notified: bool = False
+  # 現在のVC接続中にサウンドボード権限不足を通知済みか（退出・VC移動・再生成功・権限回復で戻す）
+  soundboard_permission_notified: bool = False

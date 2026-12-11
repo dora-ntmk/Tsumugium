@@ -365,36 +365,175 @@ class SoundboardCacheRepositoryTest(TempDirTestCase):
 
 
 class UserConfigRepositoryTest(TempDirTestCase):
-  def open_repo(self):
-    repo = UserConfigRepository(self.tmp_path("db", "users.db"))
+  def open_repo(self, **kwargs):
+    repo = UserConfigRepository(self.tmp_path("db", "users.db"), **kwargs)
     self.addCleanup(repo.close)
     return repo
 
-  def test_set_get_and_clear_reading(self):
+  def test_set_get_and_clear_reading_per_guild(self):
     repo = self.open_repo()
-    self.assertIsNone(repo.get_user_reading(DUMMY_USER_ID))
-    repo.set_user_reading(DUMMY_USER_ID, "よみかた")
-    self.assertEqual(repo.get_user_reading(str(DUMMY_USER_ID)), "よみかた")
-    self.assertTrue(repo.clear_user_reading(DUMMY_USER_ID))
-    self.assertIsNone(repo.get_user_reading(DUMMY_USER_ID))
-    self.assertFalse(repo.clear_user_reading(DUMMY_USER_ID))
+    self.assertIsNone(repo.get_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID))
+    repo.set_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID, "さばいち")
+    repo.set_user_reading(DUMMY_OTHER_GUILD_ID, DUMMY_USER_ID, "さばに")
+    self.assertEqual(
+      repo.get_user_reading(str(DUMMY_GUILD_ID), str(DUMMY_USER_ID)),
+      "さばいち",
+    )
+    self.assertEqual(
+      repo.get_user_reading(DUMMY_OTHER_GUILD_ID, DUMMY_USER_ID),
+      "さばに",
+    )
+    self.assertTrue(repo.clear_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID))
+    self.assertIsNone(repo.get_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID))
+    self.assertEqual(
+      repo.get_user_reading(DUMMY_OTHER_GUILD_ID, DUMMY_USER_ID),
+      "さばに",
+    )
+    self.assertFalse(repo.clear_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID))
 
   def test_invalid_input_is_rejected(self):
     repo = self.open_repo()
     with self.assertRaises(ValueError):
-      repo.set_user_reading("not-a-number", "よみ")
+      repo.set_user_reading("not-a-number", DUMMY_USER_ID, "よみ")
     with self.assertRaises(ValueError):
-      repo.set_user_reading(DUMMY_USER_ID, "   ")
+      repo.set_user_reading(DUMMY_GUILD_ID, "not-a-number", "よみ")
     with self.assertRaises(ValueError):
-      repo.set_user_reading(DUMMY_USER_ID, "あ" * 51)
+      repo.set_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID, "   ")
+    with self.assertRaises(ValueError):
+      repo.set_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID, "あ" * 51)
 
-  def test_remove_user_also_removes_personal_dictionary(self):
+  def test_remove_guild_only_removes_target_guild(self):
     repo = self.open_repo()
+    repo.set_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID, "さばいち")
+    repo.set_user_reading(DUMMY_OTHER_GUILD_ID, DUMMY_USER_ID, "さばに")
+    repo.add_personal_reading(DUMMY_USER_ID, "ねこ", "にゃん")
+    removed = repo.remove_guild(DUMMY_GUILD_ID)
+    self.assertEqual(removed, 1)
+    self.assertIsNone(repo.get_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID))
+    self.assertEqual(
+      repo.get_user_reading(DUMMY_OTHER_GUILD_ID, DUMMY_USER_ID),
+      "さばに",
+    )
+    self.assertEqual(repo.get_personal_readings(DUMMY_USER_ID), {"ねこ": "にゃん"})
+
+  def test_remove_user_also_removes_guild_readings_and_personal_dictionary(self):
+    repo = self.open_repo()
+    repo.set_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID, "だみー")
+    repo.set_user_reading(DUMMY_GUILD_ID, DUMMY_OTHER_USER_ID, "ほかのひと")
     repo.add_personal_reading(DUMMY_USER_ID, "ねこ", "にゃん")
     repo.add_personal_reading(DUMMY_OTHER_USER_ID, "いぬ", "わん")
     self.assertTrue(repo.remove_user(DUMMY_USER_ID))
+    self.assertIsNone(repo.get_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID))
+    self.assertEqual(
+      repo.get_user_reading(DUMMY_GUILD_ID, DUMMY_OTHER_USER_ID),
+      "ほかのひと",
+    )
     self.assertEqual(repo.get_personal_readings(DUMMY_USER_ID), {})
     self.assertEqual(repo.get_personal_readings(DUMMY_OTHER_USER_ID), {"いぬ": "わん"})
+
+
+class UserConfigMigrationTest(TempDirTestCase):
+  def _create_legacy_db(self, db_path: str) -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+      conn.executescript(
+        f"""
+        CREATE TABLE user_settings (
+          user_id TEXT PRIMARY KEY,
+          reading TEXT DEFAULT NULL
+        );
+        CREATE TABLE user_dictionary (
+          user_id  TEXT NOT NULL,
+          word     TEXT NOT NULL,
+          reading  TEXT NOT NULL,
+          added_at INTEGER NOT NULL DEFAULT (strftime('%s', 'now')),
+          PRIMARY KEY (user_id, word),
+          FOREIGN KEY (user_id) REFERENCES user_settings(user_id) ON DELETE CASCADE
+        );
+        INSERT INTO user_settings (user_id, reading) VALUES ('{DUMMY_USER_ID}', 'たろう');
+        INSERT INTO user_settings (user_id, reading) VALUES ('{DUMMY_OTHER_USER_ID}', 'じろう');
+        INSERT INTO user_settings (user_id, reading) VALUES ('222222222222222224', NULL);
+        INSERT INTO user_dictionary (user_id, word, reading) VALUES ('{DUMMY_USER_ID}', 'ねこ', 'にゃん');
+        """
+      )
+      conn.commit()
+    finally:
+      conn.close()
+
+  def test_old_global_readings_are_backed_up_reset_and_queued_for_notice(self):
+    db_path = self.tmp_path("db", "users.db")
+    backup_dir = os.path.join(self.tmp_dir, "backup")
+    self._create_legacy_db(db_path)
+
+    repo = UserConfigRepository(db_path, backup_dir=backup_dir)
+    self.addCleanup(repo.close)
+
+    backups = os.listdir(backup_dir)
+    self.assertEqual(len(backups), 1)
+    self.assertRegex(backups[0], r"^backup_users_\d{8}_\d{6}_pre-guild-reading\.db$")
+
+    self.assertIsNone(repo.get_user_reading(DUMMY_GUILD_ID, DUMMY_USER_ID))
+    self.assertIsNone(repo.get_user_reading(DUMMY_OTHER_GUILD_ID, DUMMY_USER_ID))
+    self.assertEqual(
+      sorted(repo.get_pending_reset_notices()),
+      [
+        (str(DUMMY_USER_ID), "たろう"),
+        (str(DUMMY_OTHER_USER_ID), "じろう"),
+      ],
+    )
+    self.assertEqual(repo.get_personal_readings(DUMMY_USER_ID), {"ねこ": "にゃん"})
+
+    check_conn = sqlite3.connect(db_path)
+    try:
+      non_null = check_conn.execute(
+        "SELECT COUNT(*) FROM user_settings WHERE reading IS NOT NULL"
+      ).fetchone()[0]
+      self.assertEqual(non_null, 0)
+    finally:
+      check_conn.close()
+
+    # 再オープンしても二重バックアップ・重複登録されない（冪等性）
+    repo.close()
+    repo_again = UserConfigRepository(db_path, backup_dir=backup_dir)
+    self.addCleanup(repo_again.close)
+    self.assertEqual(len(os.listdir(backup_dir)), 1)
+    self.assertEqual(
+      sorted(repo_again.get_pending_reset_notices()),
+      [
+        (str(DUMMY_USER_ID), "たろう"),
+        (str(DUMMY_OTHER_USER_ID), "じろう"),
+      ],
+    )
+
+  def test_backup_failure_stops_without_changing_data(self):
+    db_path = self.tmp_path("db", "users.db")
+    backup_dir = os.path.join(self.tmp_dir, "backup")
+    self._create_legacy_db(db_path)
+
+    with mock.patch("repositories.user_config_repository.backup_db", return_value=None):
+      with self.assertRaises(RuntimeError):
+        UserConfigRepository(db_path, backup_dir=backup_dir)
+
+    check_conn = sqlite3.connect(db_path)
+    try:
+      rows = dict(
+        check_conn.execute(
+          "SELECT user_id, reading FROM user_settings WHERE reading IS NOT NULL"
+        ).fetchall()
+      )
+      notices = check_conn.execute(
+        "SELECT COUNT(*) FROM user_reading_reset_notices"
+      ).fetchone()[0]
+      self.assertEqual(
+        rows,
+        {
+          str(DUMMY_USER_ID): "たろう",
+          str(DUMMY_OTHER_USER_ID): "じろう",
+        },
+      )
+      self.assertEqual(notices, 0)
+    finally:
+      check_conn.close()
 
 
 if __name__ == "__main__":

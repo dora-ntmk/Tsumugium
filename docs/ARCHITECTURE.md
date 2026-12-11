@@ -176,14 +176,14 @@ Botを止めるときは、`ReconnectService`がつないでいたVCを`data/sta
 | `config.db` | `BotSettingRepository` | 運営者が`/synthesis set`で決めるBot全体の設定（`bot_settings`表。別の接続で扱う） |
 | `dict.db` | `DictionaryRepository` | 読み辞書・音声辞書 |
 | `soundboards.db` | `SoundboardCacheRepository` | Soundboard候補キャッシュ |
-| `users.db` | `UserConfigRepository` | サーバー横断のユーザー読みと、準備領域であるユーザー別個人辞書 |
+| `users.db` | `UserConfigRepository` | サーバー別のユーザー読み・リセット通知待ち・個人辞書（準備領域） |
 
 - v4では`guild_config`へ`SpacedSpeed`を追加し、前処理APIを`PreprocessResult`へ変更しています。v3へ戻す場合は移行前バックアップを使用してください。
 - `guild_config.Language`は旧DB互換性のため残しますが、実行時には参照しません。
 - 旧DBに不足する`Greeting`、`SpacedSpeed`、`full_match`、`trigger_user_id`は起動時に補完します。
 - `SpacedSpeed`を追加する場合は、変更前の`config.db`を`backup_config_YYYYMMDD_HHMMSS_v3-latest.db`として先に保存します。バックアップに失敗した場合はDBを変更せず起動を中止し、移行前バックアップは通常ローテーションから除外します。
 - Bot終了時は`ManagedDiscordClient`が、終了前の処理（`ReconnectService`がVCから抜け、そのあと`GenerationLogReportService`がまだ送っていない生成の記録を運営者へDMする）を動かしてから、HTTPセッションとSQLite接続を閉じます。
-- `users.db`は起動時にテーブルを作成して定時バックアップ対象に含めます。`/user-reading`はギルドとDMの両方から本人の`reading`を更新し、常にephemeralで応答します。`UserReadingService`が保存済みの読み方をDiscordの表示名より優先する共通名前解決を提供し、メンションと入退室通知の双方から利用します。
+- `users.db`は起動時にテーブルを作成して定時バックアップ対象に含めます。旧版のサーバー横断設定（`user_settings.reading`）が残っている場合は、変更前に`backup_users_*_pre-guild-reading.db`を作成したうえでリセットし、`on_ready`後に1起動につき1回だけ対象ユーザーへComponents v2のDMで通知します。`/user-reading`はサーバー内専用で本人のサーバーごとの読み方を更新し、常にephemeral（Components v2）で応答します。`UserReadingService`が保存済みの読み方をDiscordの表示名より優先する共通名前解決を提供し、メンションと入退室通知の双方から利用します。
 
 ## インストーラーと更新
 

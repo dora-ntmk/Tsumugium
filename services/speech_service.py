@@ -11,6 +11,7 @@ import discord
 
 from models.audio_item import SoundboardItem, TTSItem
 from models.generation_record import SKIP_CLEARED, SKIP_DELETED, SKIP_EMPTY
+from services.voice_service import is_voice_muted
 
 
 # 音声ファイルの名前に付ける時刻は日本時間にする（サーバーの時間帯に左右されない）
@@ -96,7 +97,7 @@ class SpeechService:
     if self.user_reading_service is not None:
       for user in mentions:
         user_readings[str(user.id)] = (
-          self.user_reading_service.get_reading(user)
+          self.user_reading_service.get_reading(guild.id, user)
         )
     result = self.dict_manager.preprocess_text(
       text,
@@ -249,7 +250,7 @@ class SpeechService:
       await self.voice_service.safe_remove(path)
       return None
     tts_file = TTSFile(build_tts_file_name(original_text, created_at), data)
-    if session.clearing or session.clear_generation != clear_generation:
+    if session.clearing or session.clear_generation != clear_generation or is_voice_muted(guild):
       await self.voice_service.safe_remove(path)
       return tts_file
     audio.received_at = received_at

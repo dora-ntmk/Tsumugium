@@ -205,6 +205,35 @@ class HandleTest(MessageServiceTestCase):
     await service.handle(message)
     self.connection_service.handle_mention_toggle.assert_awaited_once_with(message)
 
+  async def test_unspeakable_vc_leaves_and_skips_normal_bot_and_tts_file(self):
+    service = self.make_service()
+    self.connection_service.leave_without_speak_permission = mock.AsyncMock(return_value=True)
+    perms = SimpleNamespace(speak=False)
+    for content, bot in (("こんにちは", False), ("こんにちは", True), ("!t おはよう", False)):
+      with self.subTest(content=content, bot=bot):
+        self.connection_service.leave_without_speak_permission.reset_mock()
+        message = make_message(DUMMY_VOICE_CHANNEL_ID, content, bot=bot)
+        message.guild.me = SimpleNamespace(bot=True, voice=None)
+        message.guild.voice_client.channel.permissions_for = lambda _: perms
+        await service.handle(message)
+        self.connection_service.leave_without_speak_permission.assert_awaited_once()
+        self.speech_service.add_message.assert_not_called()
+        self.assertEqual(self.notifier.tasks, [])
+
+  async def test_muted_bot_skips_normal_and_bot_messages_and_notifies(self):
+    service = self.make_service()
+    self.connection_service.notify_muted_once = mock.AsyncMock(return_value=True)
+    for bot in (False, True):
+      with self.subTest(bot=bot):
+        self.connection_service.notify_muted_once.reset_mock()
+        message = make_message(DUMMY_VOICE_CHANNEL_ID, "こんにちは", bot=bot)
+        message.guild.me = SimpleNamespace(
+          bot=True, voice=SimpleNamespace(mute=True, suppress=False)
+        )
+        await service.handle(message)
+        self.connection_service.notify_muted_once.assert_awaited_once()
+        self.speech_service.add_message.assert_not_called()
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -7,6 +7,8 @@ import discord
 
 from models.audio_item import AudioItem, SoundboardItem, TTSItem
 from models.guild_session import GuildSession
+from presentation.embeds import EmbedType, make_embed
+from presentation.layouts import make_layout
 from services.error_notification_service import ensure_error_notifier
 
 
@@ -17,6 +19,68 @@ STREAMING_FFMPEG_BEFORE_OPTIONS = "-f wav -probesize 32 -analyzeduration 0"
 
 # Opus の無音1フレーム（discord.py の OPUS_SILENCE と同じ）
 OPUS_SILENCE = b'\xF8\xFF\xFE'
+
+
+def _channel_permissions(guild, channel):
+  bot = getattr(guild, "me", None)
+  if bot is None or channel is None or not hasattr(channel, "permissions_for"):
+    return None
+  return channel.permissions_for(bot)
+
+
+def can_speak(guild, voice_channel) -> bool:
+  perms = _channel_permissions(guild, voice_channel)
+  return perms is None or bool(getattr(perms, "speak", True))
+
+
+def can_connect_and_speak(guild, voice_channel) -> bool:
+  perms = _channel_permissions(guild, voice_channel)
+  return perms is None or bool(
+    getattr(perms, "connect", True) and getattr(perms, "speak", True)
+  )
+
+
+def can_use_soundboard(guild, voice_channel) -> bool:
+  perms = _channel_permissions(guild, voice_channel)
+  return perms is None or bool(
+    getattr(perms, "speak", True) and getattr(perms, "use_soundboard", True)
+  )
+
+
+def can_send_messages(guild, text_channel) -> bool:
+  if guild is None or text_channel is None:
+    return False
+  perms = _channel_permissions(guild, text_channel)
+  return perms is None or bool(
+    getattr(perms, "view_channel", True) and getattr(perms, "send_messages", True)
+  )
+
+
+def mute_reason(guild, voice_state=None) -> str | None:
+  state = (
+    voice_state
+    if voice_state is not None
+    else getattr(getattr(guild, "me", None), "voice", None)
+  )
+  if state is None:
+    return None
+  if getattr(state, "mute", False):
+    return "mute"
+  if getattr(state, "suppress", False):
+    return "suppress"
+  return None
+
+
+def is_voice_muted(guild, voice_state=None) -> bool:
+  return mute_reason(guild, voice_state) is not None
+
+
+def tts_file_mute_embed(reason: str):
+  if reason == "suppress":
+    body = "ステージで発言ができないため、読み上げはスキップされました"
+  else:
+    body = "サーバーミュートされているため、読み上げはスキップされました"
+  return make_embed("音声ファイル", body, embed_type=EmbedType.WARNING)
 
 
 class FirstPacketSource(discord.AudioSource):
@@ -50,12 +114,44 @@ class FirstPacketSource(discord.AudioSource):
 class VoiceService:
   CANCELLED_MESSAGE_LIMIT = 500
 
-  def __init__(self, client, soundboard_client=None, error_notifier=None):
+  def __init__(self, client, soundboard_client=None, error_notifier=None, server_config=None):
     self.client = client
     self.soundboard_client = soundboard_client
     self.error_notifier = ensure_error_notifier(error_notifier)
+    self.server_config = server_config
     self.sessions: dict[int, GuildSession] = {}
     self._delayed_cleanup_paths: set[str] = set()
+
+  def get_notify_channel(self, guild, voice_channel=None):
+    session = self.get_session(guild.id)
+    text_target = session.temporary_text_channel_id
+    if text_target is None and self.server_config is not None:
+      text_target = self.server_config.get(guild.id, "TextTarget")
+    if text_target:
+      return guild.get_channel(text_target)
+    return voice_channel
+
+  async def _notify_soundboard_permission_once(self, guild, voice_channel) -> None:
+    session = self.get_session(guild.id)
+    if session.soundboard_permission_notified:
+      return
+    session.soundboard_permission_notified = True
+    notify_channel = self.get_notify_channel(guild, voice_channel)
+    if not can_send_messages(guild, notify_channel):
+      return
+    layout = make_layout(
+      "サウンドボードの権限不足",
+      f"{voice_channel.mention} でサウンドボードを使用する権限がありません",
+      layout_type=EmbedType.WARNING,
+    )
+    try:
+      await notify_channel.send(
+        view=layout.view,
+        files=layout.files,
+        allowed_mentions=discord.AllowedMentions.none(),
+      )
+    except (discord.Forbidden, discord.HTTPException):
+      pass
 
   def get_session(self, guild_id: int) -> GuildSession:
     """ギルドの実行状態を取得し、存在しなければ初期化する。"""
@@ -227,14 +323,26 @@ class VoiceService:
           session.queue.task_done()
 
   async def _play_soundboard(self, guild, sound_id: str):
+    voice_channel = None
     try:
       if self.soundboard_client is None:
         raise RuntimeError("DiscordSoundboardClientが設定されていません")
       voice_client = guild.voice_client
       if voice_client is None or not voice_client.is_connected():
         return
+      voice_channel = getattr(voice_client, "channel", None)
+      if (voice_channel is not None and not can_speak(guild, voice_channel)) or is_voice_muted(guild):
+        return
+      if voice_channel is not None and not can_use_soundboard(guild, voice_channel):
+        await self._notify_soundboard_permission_once(guild, voice_channel)
+        return
       await self.soundboard_client.play(voice_client.channel.id, sound_id)
+      self.get_session(guild.id).soundboard_permission_notified = False
     except Exception as e:
+      if getattr(e, "status", None) == 403:
+        if voice_channel is not None:
+          await self._notify_soundboard_permission_once(guild, voice_channel)
+        return
       self.error_notifier.report_exception(
         e, "Discord Soundboard playback", self.connection_context(guild)
       )
@@ -383,6 +491,9 @@ class VoiceService:
       if not voice_client.is_connected():
         return
       if self.consume_cancelled(guild.id, message_id):
+        return
+      voice_channel = getattr(voice_client, "channel", None)
+      if (voice_channel is not None and not can_speak(guild, voice_channel)) or is_voice_muted(guild):
         return
       session.current_tts_path = path
       session.current_message_id = message_id

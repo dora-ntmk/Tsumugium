@@ -279,3 +279,183 @@ class ConnectionMessagesLayoutTest(unittest.IsolatedAsyncioTestCase):
     )
     await self.service.leave(ctx)
     self.check_layout(ctx.edit_original_response.await_args.kwargs, "切断失敗", "ERROR")
+
+
+class SpeakPermissionAndMuteTest(unittest.IsolatedAsyncioTestCase):
+  """発言権喪失時の自動退出と、サーバーミュート・ステージsuppress時の読み上げ停止。"""
+
+  def setUp(self):
+    self.voice_service = VoiceService(client=None, error_notifier=RecordingNotifier())
+    self.config = {
+      "AutoJoin": True,
+      "VoiceTarget": DUMMY_VOICE_CHANNEL_ID,
+      "TextTarget": DUMMY_TEXT_CHANNEL_ID,
+      "AccessNotice": False,
+      "Speaker": 8,
+    }
+    server_config = mock.MagicMock()
+    server_config.get.side_effect = lambda guild_id, key: self.config[key]
+    server_config.volume_to_vvtts.return_value = 1.0
+    server_config.speed_to_vvtts.return_value = 1.0
+    self.speech_service = SimpleNamespace(generate=mock.AsyncMock(return_value=None))
+    self.service = ConnectionService(
+      server_config=server_config,
+      dict_manager=SimpleNamespace(
+        preprocess_text=lambda text, *args, **kwargs: SimpleNamespace(text=text)
+      ),
+      speech_service=self.speech_service,
+      voice_service=self.voice_service,
+      error_notifier=RecordingNotifier(),
+    )
+    self.text_perms = SimpleNamespace(view_channel=True, send_messages=True)
+    self.text_channel = SimpleNamespace(
+      id=DUMMY_TEXT_CHANNEL_ID,
+      mention="<#text>",
+      permissions_for=lambda m: self.text_perms,
+      send=mock.AsyncMock(),
+    )
+    self.vc_perms = SimpleNamespace(connect=True, speak=True, use_soundboard=True)
+    self.voice_channel = SimpleNamespace(
+      id=DUMMY_VOICE_CHANNEL_ID,
+      category_id=999,
+      mention="<#vc>",
+      members=[],
+      permissions_for=lambda m: self.vc_perms,
+      send=mock.AsyncMock(),
+    )
+    self.other_perms = SimpleNamespace(connect=True, speak=False, use_soundboard=False)
+    self.other_vc = SimpleNamespace(
+      id=DUMMY_VOICE_CHANNEL_ID + 1,
+      category_id=998,
+      mention="<#vc-muted>",
+      members=[],
+      permissions_for=lambda m: self.other_perms,
+      send=mock.AsyncMock(),
+    )
+    self.bot_member = SimpleNamespace(bot=True, voice=None)
+    self.voice_client = SimpleNamespace(
+      channel=self.voice_channel,
+      is_connected=lambda: True,
+      is_playing=lambda: True,
+      stop=mock.MagicMock(),
+      disconnect=mock.AsyncMock(),
+    )
+    channels = {
+      DUMMY_TEXT_CHANNEL_ID: self.text_channel,
+      DUMMY_VOICE_CHANNEL_ID: self.voice_channel,
+      self.other_vc.id: self.other_vc,
+    }
+    self.guild = SimpleNamespace(
+      id=DUMMY_GUILD_ID,
+      me=self.bot_member,
+      voice_client=self.voice_client,
+      get_channel=lambda cid: channels.get(cid),
+    )
+    self.voice_channel.guild = self.guild
+    self.other_vc.guild = self.guild
+    self.bot_member.guild = self.guild
+    self.session = self.voice_service.get_session(DUMMY_GUILD_ID)
+
+  def _layout_text(self, send_mock):
+    view = send_mock.await_args.kwargs["view"]
+    return view.children[0].children[0].content
+
+  async def test_move_to_unspeakable_vc_leaves_and_notifies(self):
+    self.session.temporary_text_channel_id = DUMMY_TEXT_CHANNEL_ID
+    await self.service.handle_voice_state_update(
+      self.bot_member,
+      SimpleNamespace(channel=self.voice_channel, mute=False, suppress=False),
+      SimpleNamespace(channel=self.other_vc, mute=False, suppress=False),
+    )
+    self.voice_client.disconnect.assert_awaited_once()
+    self.text_channel.send.assert_awaited_once()
+    self.assertEqual(
+      self._layout_text(self.text_channel.send),
+      "## 自動退出\n<#vc-muted> で発言する権限がないため、退出しました",
+    )
+
+  async def test_move_to_speakable_vc_stays_connected_and_resets_flags(self):
+    self.other_perms.speak = True
+    self.session.muted_notified = True
+    self.session.soundboard_permission_notified = True
+    await self.service.handle_voice_state_update(
+      self.bot_member,
+      SimpleNamespace(channel=self.voice_channel, mute=False, suppress=False),
+      SimpleNamespace(channel=self.other_vc, mute=False, suppress=False),
+    )
+    self.voice_client.disconnect.assert_not_awaited()
+    self.assertFalse(self.session.muted_notified)
+    self.assertFalse(self.session.soundboard_permission_notified)
+
+  async def test_server_mute_stops_playback_notifies_once_and_resumes_on_unmute(self):
+    self.session.queue.put_nowait(TTSItem("dummy.wav"))
+    mute_state = SimpleNamespace(channel=self.voice_channel, mute=True, suppress=False)
+    normal_state = SimpleNamespace(channel=self.voice_channel, mute=False, suppress=False)
+
+    await self.service.handle_voice_state_update(self.bot_member, normal_state, mute_state)
+    self.voice_client.stop.assert_called_once()
+    self.assertTrue(self.session.queue.empty())
+    self.voice_client.disconnect.assert_not_awaited()
+    self.text_channel.send.assert_awaited_once()
+    self.assertEqual(
+      self._layout_text(self.text_channel.send),
+      "## 読み上げ停止\nサーバーミュートされているため、読み上げを停止しています。\n解除されると読み上げを再開します",
+    )
+
+    # ミュート状態が続いている間の再通知は行わない
+    await self.service.handle_voice_state_update(self.bot_member, mute_state, mute_state)
+    self.assertEqual(self.text_channel.send.await_count, 1)
+
+    # 解除→再ミュートで再び1回通知される
+    await self.service.handle_voice_state_update(self.bot_member, mute_state, normal_state)
+    self.assertFalse(self.session.muted_notified)
+    await self.service.handle_voice_state_update(self.bot_member, normal_state, mute_state)
+    self.assertEqual(self.text_channel.send.await_count, 2)
+
+  async def test_stage_suppress_notifies_stage_message(self):
+    normal_state = SimpleNamespace(channel=self.voice_channel, mute=False, suppress=False)
+    suppressed_state = SimpleNamespace(channel=self.voice_channel, mute=False, suppress=True)
+    await self.service.handle_voice_state_update(self.bot_member, normal_state, suppressed_state)
+    self.assertEqual(
+      self._layout_text(self.text_channel.send),
+      "## 読み上げ停止\nステージで発言ができないため、読み上げを停止しています。\nスピーカーになると読み上げを再開します",
+    )
+
+  async def test_channel_and_role_update_losing_speak_leaves_once(self):
+    self.vc_perms.speak = False
+    await self.service.handle_channel_update(self.voice_channel, self.voice_channel)
+    self.voice_client.disconnect.assert_awaited_once()
+    self.assertEqual(self.text_channel.send.await_count, 1)
+
+    # 既に退出処理に入った後の重複イベントでは再度退出・通知しない
+    await self.service.handle_role_update(None, SimpleNamespace(guild=self.guild))
+    self.assertEqual(self.voice_client.disconnect.await_count, 1)
+    self.assertEqual(self.text_channel.send.await_count, 1)
+
+  async def test_enqueue_notice_checks_speak_and_mute(self):
+    member = SimpleNamespace(id=1, display_name="ゆかり")
+    self.bot_member.voice = SimpleNamespace(mute=True, suppress=False)
+    await self.service.enqueue_notice(self.guild, member, joined=True)
+    self.speech_service.generate.assert_not_awaited()
+    self.text_channel.send.assert_awaited_once()
+
+    self.bot_member.voice = None
+    self.vc_perms.speak = False
+    await self.service.enqueue_notice(self.guild, member, joined=True)
+    self.voice_client.disconnect.assert_awaited_once()
+    self.speech_service.generate.assert_not_awaited()
+
+  async def test_auto_join_aborts_if_speak_lost_during_wait(self):
+    self.guild.voice_client = None
+    human = SimpleNamespace(id=1, bot=False, guild=self.guild, send=mock.AsyncMock())
+    self.voice_channel.members.append(human)
+    self.voice_channel.connect = mock.AsyncMock(return_value=object())
+
+    async def revoke_during_sleep(_):
+      self.vc_perms.speak = False
+
+    with mock.patch("asyncio.sleep", side_effect=revoke_during_sleep):
+      await self.service.handle_voice_state_update(
+        human, SimpleNamespace(channel=None), SimpleNamespace(channel=self.voice_channel)
+      )
+    self.voice_channel.connect.assert_not_awaited()

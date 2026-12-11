@@ -38,15 +38,21 @@ class FakeMember:
 
 
 class FakeChannel:
-  def __init__(self, channel_id, guild, members=()):
+  def __init__(self, channel_id, guild, members=(), permissions=None):
     self.id = channel_id
     self.guild = guild
     self.members = list(members)
     self.mention = f"<#{channel_id}>"
     self.sent = []
+    self.views = []
+    if permissions is not None:
+      self.permissions_for = lambda member: permissions
 
-  async def send(self, *, embed):
-    self.sent.append(embed)
+  async def send(self, *, embed=None, view=None, files=None, allowed_mentions=None):
+    if embed is not None:
+      self.sent.append(embed)
+    if view is not None:
+      self.views.append(view)
 
   async def connect(self, timeout=60):
     client = FakeVoiceClient(self)
@@ -78,8 +84,8 @@ class FakeGuild:
     self.channels = {}
     self.voice_client = None
 
-  def add(self, channel_id, members=()):
-    channel = FakeChannel(channel_id, self, members)
+  def add(self, channel_id, members=(), permissions=None):
+    channel = FakeChannel(channel_id, self, members, permissions=permissions)
     self.channels[channel_id] = channel
     return channel
 
@@ -322,6 +328,47 @@ class RestoreTest(ReconnectTestCase):
 
   def test_no_file(self):
     self.assertEqual(asyncio.run(self.service.restore()), 0)
+
+  def test_skips_reconnect_without_speak_permission_and_notifies(self):
+    self.voice = self.guild.add(
+      DUMMY_VOICE_CHANNEL_ID,
+      members=[FakeMember()],
+      permissions=unittest.mock.Mock(connect=True, speak=False),
+    )
+    self.previous_sessions()
+    self.assertEqual(asyncio.run(self.service.restore()), 0)
+    self.assertEqual(self.connection.connected, [])
+    self.assertEqual(len(self.text.views), 1)
+    content = self.text.views[0].children[0].children[0].content
+    self.assertEqual(
+      content,
+      f"## 再接続できませんでした\n<#{DUMMY_VOICE_CHANNEL_ID}> に接続・発言する権限がありません",
+    )
+
+  def test_skips_reconnect_without_connect_permission(self):
+    self.voice = self.guild.add(
+      DUMMY_VOICE_CHANNEL_ID,
+      members=[FakeMember()],
+      permissions=unittest.mock.Mock(connect=False, speak=True),
+    )
+    self.previous_sessions()
+    self.assertEqual(asyncio.run(self.service.restore()), 0)
+    self.assertEqual(self.connection.connected, [])
+    self.assertEqual(len(self.text.views), 1)
+
+  def test_skips_notification_when_text_channel_lacks_send_permission(self):
+    self.voice = self.guild.add(
+      DUMMY_VOICE_CHANNEL_ID,
+      members=[FakeMember()],
+      permissions=unittest.mock.Mock(connect=True, speak=False),
+    )
+    self.text = self.guild.add(
+      DUMMY_TEXT_CHANNEL_ID,
+      permissions=unittest.mock.Mock(view_channel=True, send_messages=False),
+    )
+    self.previous_sessions()
+    self.assertEqual(asyncio.run(self.service.restore()), 0)
+    self.assertEqual(self.text.views, [])
 
 
 class ManagedClientShutdownTest(unittest.TestCase):
