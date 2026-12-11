@@ -154,7 +154,7 @@ class UserConfigRepository:
   ) -> None:
     gid = self._normalize_guild_id(guild_id)
     uid = self._normalize_user_id(user_id)
-    self._validate_text(reading, "reading")
+    self._validate_text(reading, "読み方")
     with self._conn:
       self._ensure_user(uid)
       self._conn.execute(
@@ -210,8 +210,8 @@ class UserConfigRepository:
       reading: str,
   ) -> bool:
     uid = self._normalize_user_id(user_id)
-    self._validate_text(word, "word")
-    self._validate_text(reading, "reading")
+    self._validate_text(word, "単語")
+    self._validate_text(reading, "読み方")
     existing = self._conn.execute(
       "SELECT 1 FROM user_dictionary WHERE user_id = ? AND word = ?",
       (uid, word),

@@ -90,6 +90,7 @@ class ResetNoticeNotificationTest(TempDirTestCase, unittest.IsolatedAsyncioTestC
     self.assertIsInstance(view, discord.ui.LayoutView)
     self.assertEqual(container.accent_colour, embed_color(EmbedType.INFO))
     self.assertIn("## 名前の読み方設定がサーバーごとに変更されました", text)
+    self.assertIn("`/user-reading` が、全サーバー共通から **サーバーごとの設定** に変更されました。", text)
     self.assertIn(r"- 以前の読み方: \*たろう\*", text)
     self.assertIn("使用する場合は、対象のサーバー内で `/user-reading` を実行して再設定してください。", text)
     allowed = kwargs["allowed_mentions"]
@@ -224,13 +225,14 @@ class UserCogTest(TempDirTestCase, unittest.IsolatedAsyncioTestCase):
     _, container, text = _extract_layout(ctx.edit_original_response.await_args.kwargs)
     self.assertEqual(container.accent_colour, embed_color(EmbedType.SUCCESS))
     self.assertIn("## 設定完了", text)
-    self.assertIn("このサーバーでのあなたの読み方を「たろう」に設定しました", text)
+    self.assertIn("このサーバーでの読み方を「たろう」に設定しました", text)
 
     ctx_invalid = self._make_ctx(DUMMY_GUILD_ID)
     await set_cmd.callback(ctx_invalid, "   ")
     _, container, text = _extract_layout(ctx_invalid.edit_original_response.await_args.kwargs)
     self.assertEqual(container.accent_colour, embed_color(EmbedType.ERROR))
     self.assertIn("## 設定失敗", text)
+    self.assertIn("読み方は空にできません", text)
 
     ctx_reset = self._make_ctx(DUMMY_GUILD_ID)
     await reset_cmd.callback(ctx_reset)
@@ -245,7 +247,7 @@ class UserCogTest(TempDirTestCase, unittest.IsolatedAsyncioTestCase):
     _, container, text = _extract_layout(ctx_noop.edit_original_response.await_args.kwargs)
     self.assertEqual(container.accent_colour, embed_color(EmbedType.INFO))
     self.assertIn("## リセット不要", text)
-    self.assertIn("このサーバーでは読み方は設定されていません", text)
+    self.assertIn("このサーバーでは読み方が設定されていません", text)
 
 
 class ServiceGuildWiringTest(TempDirTestCase, unittest.IsolatedAsyncioTestCase):

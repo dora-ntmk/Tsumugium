@@ -31,7 +31,7 @@ class UserCog:
   def _register(self) -> None:
     @self.tree.command(
       name="user-reading",
-      description="このサーバーでのあなたの名前の読み方を設定します",
+      description="このサーバーでの名前の読み方を設定します",
     )
     @discord.app_commands.guild_only()
     @discord.app_commands.allowed_contexts(
@@ -41,7 +41,7 @@ class UserCog:
     )
     @discord.app_commands.allowed_installs(guilds=True, users=False)
     @discord.app_commands.describe(
-      reading="このサーバーでのあなたの名前の読み方（50文字以内）",
+      reading="設定する読み方（50文字以内）",
     )
     async def user_reading(ctx, reading: str):
       try:
@@ -57,7 +57,7 @@ class UserCog:
           return
         layout = make_layout(
           "設定完了",
-          f"このサーバーでのあなたの読み方を「{reading}」に設定しました",
+          f"このサーバーでの読み方を「{reading}」に設定しました",
           layout_type=EmbedType.SUCCESS,
         )
         await ctx.edit_original_response(view=layout.view, attachments=layout.files)
@@ -82,7 +82,7 @@ class UserCog:
 
     @self.tree.command(
       name="user-reading-reset",
-      description="このサーバーでのあなたの名前の読み方の設定を削除します。",
+      description="このサーバーでの名前の読み方の設定を削除します",
     )
     @discord.app_commands.guild_only()
     @discord.app_commands.allowed_contexts(
@@ -107,7 +107,7 @@ class UserCog:
         else:
           layout = make_layout(
             "リセット不要",
-            "このサーバーでは読み方は設定されていません",
+            "このサーバーでは読み方が設定されていません",
           )
         await ctx.edit_original_response(view=layout.view, attachments=layout.files)
       except discord.errors.InteractionResponded:

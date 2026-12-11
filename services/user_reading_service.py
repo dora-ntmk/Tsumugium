@@ -14,7 +14,7 @@ def make_reset_notice_layout(old_reading: str) -> LayoutMessage:
   """旧サーバー横断設定のリセットを知らせるDMメッセージ（Components v2）を作る。"""
   safe_reading = discord.utils.escape_markdown(old_reading)
   description = (
-    "`/user-reading` の設定が、全サーバー共通から **サーバーごとの設定** に変更されました。\n\n"
+    "`/user-reading` が、全サーバー共通から **サーバーごとの設定** に変更されました。\n\n"
     "この変更にともない、これまで設定されていた読み方をリセットしました。\n"
     f"- 以前の読み方: {safe_reading}\n\n"
     "使用する場合は、対象のサーバー内で `/user-reading` を実行して再設定してください。"
