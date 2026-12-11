@@ -14,7 +14,7 @@ VOICEVOXを使ったDiscordテキスト読み上げBot。
 |---|---|
 | `main.py` | エントリーポイント。Client・Repository・Service・Cogの生成と依存注入、Bot起動のみを担当 |
 | `services/message_service.py` | メッセージの対象チャンネル判定、Bot投稿、特殊トリガーを担当。接続操作は`ConnectionService`へ委譲 |
-| `services/connection_service.py` | `/join`・`/leave`・単体メンション接続、AutoJoin、AccessNotice、強制切断後の状態復元を担当。接続したときのメッセージ（Components v2）に運営者からのお知らせを載せる |
+| `services/connection_service.py` | `/join`・`/leave`・単体メンション接続、AutoJoin、AccessNotice、強制切断後の状態復元、発言権喪失時の自動退出とミュート時の停止通知を担当。接続したときのメッセージ（Components v2）に運営者からのお知らせを載せる |
 | `services/announcement_service.py` | 運営者からのお知らせの入力の確認（文字数・リンク・画像・期間）、日時の指定の読み取り、接続メッセージに載せるお知らせの選び出しを担当 |
 | `services/speech_service.py` | テキスト前処理、Soundboard/TTS選択、最大文字数処理、VOICEVOX生成依頼を担当 |
 | `services/voice_service.py` | ギルド別キュー、再生、スキップ、クリア、キープアライブを担当。外部API通信はClientへ委譲 |
@@ -28,7 +28,7 @@ VOICEVOXを使ったDiscordテキスト読み上げBot。
 | `services/streaming_setting_service.py` | ストリーミング合成の設定（モード・基準の文字数・一度に作る長さ）を`BotSettingRepository`へ保存し、`VoicevoxClient.configure_streaming()`で適用する。前の版の`.env`の値を起動時に一度だけ取り込む |
 | `services/generation_log_service.py` | VOICEVOXの音声生成の記録（成功・スキップ・失敗、文字数、順番待ちと生成にかかった時間）を直近500件までメモリに持ち、集計する。まだ運営者へ送っていない件数も数える |
 | `services/generation_log_report_service.py` | 生成の記録を、500件たまったときと、正常に止める直前に、運営者へComponents v2のDMで自動送信する |
-| `cogs/connection_cog.py` | `/join`・`/leave`とVC状態イベントを`ConnectionService`へ接続する登録層 |
+| `cogs/connection_cog.py` | `/join`・`/leave`とVC状態・権限変更イベントを`ConnectionService`へ接続する登録層 |
 | `cogs/playback_cog.py` | `/clear`と`on_message`を読み上げサービスへ接続する登録層 |
 | `cogs/general_cog.py` | `/version`を登録する一般コマンド層 |
 | `cogs/lifecycle_cog.py` | 起動・サーバー参加退出・Soundboard更新イベントを登録するライフサイクル層 |
@@ -252,6 +252,12 @@ AutoJoinは、`VoiceTarget`のVCへ人間ユーザーが入り、そのVCの人�
 
 AutoJoinで送るメッセージ（接続したとき・権限エラー）は`allowed_mentions=discord.AllowedMentions.none()`で送り、メンションで誰にも通知しない（人の操作によらずに出るため）。
 
+**発言権の喪失とミュート中の挙動:**
+
+- 入室後に`speak`権限を失った場合（チャンネル・ロール権限変更、発言権のない別VCへのドラッグ移動、読み上げ・再生前チェック）は、`ConnectionService.leave_without_speak_permission()`で自動退出し、読み上げチャンネルへComponents v2（赤）で通知する。
+- サーバーミュート中またはステージチャンネルで発言できない状態（`suppress`）のときは、VC接続を維持したまま再生停止・キュー破棄を行い、通常の読み上げ・音声辞書・入退室通知をスキップする。通知は初回のみ読み上げチャンネルへComponents v2（黄）で送り、解除されると自動で再開する。
+- サウンドボード再生時に`use_soundboard`権限がない場合やDiscord APIから403が返った場合は、運営者へのエラーDMを送らずに再生をスキップし、VC接続ごとに初回のみ読み上げチャンネルへComponents v2（黄）で通知する。
+
 **Botメッセージの扱い（2026-06-27 追加）:**  
 Bot からのメッセージは通常 TTS をスキップするが、sounddict に一致する場合のみサウンドボードを再生する。チャンネル判定は人間ユーザーと同じロジック（`TextTarget` / VC テキストチャット）を適用。`SpeechService.add_message(sounddict_only=True)` で呼び出される。
 
@@ -312,7 +318,7 @@ Bot からのメッセージは通常 TTS をスキップするが、sounddict �
 - `s`: 現在再生中をスキップ
 - `c`: 読み上げキューをすべてクリア（`/clear instant:True` と同じ）。クリアのたびに`GuildSession.clear_generation`を上げ、クリアの時点で音声を生成中だったメッセージも読み上げない
 - `!s `・`!skip ` プレフィックスまたは silent フラグ: 読み上げをスキップ
-- `!t `・`!tts ` プレフィックス: 続く文章を読み上げ、その音声をWAVファイルにしてメッセージへ返信する（`/tsumugi-tts`も同じ）。処理は`SpeechService.speak_and_export()`にまとめ、ふつうの読み上げと同じ設定・前処理・最大文字数を使うが、音声辞書には反応させない（`use_sounds=False`）。WAVは再生が終わると消えるので、キューへ入れる前に中身を読む。ファイル名は`YYYYMMDD-HHMMSS-<文章の先頭40文字>.wav`（日本時間）。クリアされたときは読み上げずにファイルだけ送り、メッセージが削除されたときはどちらもしない
+- `!t `・`!tts ` プレフィックス: 続く文章を読み上げ、その音声をWAVファイルにしてメッセージへ返信する（`/tsumugi-tts`も同じ）。処理は`SpeechService.speak_and_export()`にまとめ、ふつうの読み上げと同じ設定・前処理・最大文字数を使うが、音声辞書には反応させない（`use_sounds=False`）。WAVは再生が終わると消えるので、キューへ入れる前に中身を読む。ファイル名は`YYYYMMDD-HHMMSS-<文章の先頭40文字>.wav`（日本時間）。クリアされたときは読み上げずにファイルだけ送り、メッセージが削除されたときはどちらもしない。サーバーミュート中またはステージ発言不可のときはWAVファイルと黄色の注意Embedを送り、VCでの読み上げはスキップする（`/t`・`/tsumugi-tts`実行時に`speak`権限がない場合は自動退出してエラーを返す）
 - メッセージの削除: 読み上げ中なら止め、読み上げ待ちなら再生しない（`VoiceService.cancel_message()`）
 
 ---
@@ -431,7 +437,7 @@ Embedで送っているメッセージを、Components v2（`discord.ui.LayoutVi
 - `ReconnectService`は、つないでいるVC（サーバー・VC・一時的な読み上げチャンネル）を`UPDATE_STATE_DIR/voice-sessions.json`へ、Bot自身がVCにつないだ・抜けたときと、1分おきに書く。最後に動いていた時刻（`alive_at`）も書くので、異常で落ちたときも止まっていた時間がわかる。起動したときのつなぎ直しが終わるまでは書かない。
 - インストーラーはBotを止める前に、`restart-reason.json`へ止める理由を書く。更新・`rollback`は`update`、`tsumugium-setup stop`・`uninstall`は`manual_stop`。`tsumugium-setup restart`は理由を書かない。ファイルがなければ再起動（`tsumugium-setup restart`・`systemctl restart`、マシンの再起動、異常で落ちたあとの自動の起動）として扱う。
 - 止めるとき（終了前の処理）は、理由が`manual_stop`なら`voice-sessions.json`を消して黙ってVCを抜ける。それ以外は、最後の状態を書いてから、読み上げチャンネル（一時的な読み上げチャンネル→`TextTarget`→VCのテキストチャットの順に最初にあるもの）へ「アップデートのため再起動しています」か「（Bot名）は再起動しています」を送り、VCを抜ける。知らせと切断は、合わせて最大10秒で打ち切る。この切断は自発的な切断として扱う。
-- 起動したときは、`on_ready`の処理のあとに`restart-reason.json`を読んで消す。理由が`manual_stop`でなく、`alive_at`から3分以内なら、記録したVCのうち人がいるVCにつなぎ直し、一時的な読み上げチャンネルを戻して「再接続しました」を送る。すでにつないでいるサーバーと、人がいないVCは飛ばす。
+- 起動したときは、`on_ready`の処理のあとに`restart-reason.json`を読んで消す。理由が`manual_stop`でなく、`alive_at`から3分以内なら、記録したVCのうち人がいるVCにつなぎ直し、一時的な読み上げチャンネルを戻して「再接続しました」を送る。すでにつないでいるサーバーと、人がいないVCは飛ばす。対象VCに`connect`・`speak`権限がない場合は再接続せず、送信可能なら読み上げチャンネルへ「再接続できませんでした」（Components v2）を送る。
 
 ---
 

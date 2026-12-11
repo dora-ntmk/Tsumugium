@@ -19,24 +19,24 @@ Botが出すメッセージを、表示の形式（テキスト・Embed・Compon
 
 | 分野 | テキスト | Embed | v2 | 合計 | 交換率 |
 |---|---:|---:|---:|---:|---:|
-| VCへの接続・切断 | 1 | 0 | 8 | 9 | 88.9% |
-| 読み上げの操作（`/clear`・`/skip`・`/t`・`!t`） | 3 | 7 | 0 | 10 | 0.0% |
+| VCへの接続・切断 | 1 | 0 | 11 | 12 | 91.7% |
+| 読み上げの操作（`/clear`・`/skip`・`/t`・`!t`・音声辞書） | 3 | 10 | 1 | 14 | 7.1% |
 | 読み辞書（`/dict`） | 2 | 15 | 0 | 17 | 0.0% |
 | 音声辞書（`/sounddict`） | 0 | 9 | 0 | 9 | 0.0% |
 | サーバー設定（`/setting`） | 0 | 24 | 0 | 24 | 0.0% |
 | ユーザー設定（`/user-reading`） | 0 | 4 | 0 | 4 | 0.0% |
 | 一般（`/version`） | 0 | 1 | 0 | 1 | 0.0% |
 | 共通のエラー応答 | 0 | 2 | 0 | 2 | 0.0% |
-| 再起動・再接続 | 0 | 2 | 0 | 2 | 0.0% |
+| 再起動・再接続 | 0 | 2 | 1 | 3 | 33.3% |
 | サーバー退出 | 1 | 0 | 0 | 1 | 0.0% |
 | 運営者: お知らせ（`/announce`） | 0 | 0 | 16 | 16 | 100.0% |
 | 運営者: ストリーミング合成の設定（`/synthesis view`・`set`・`reset`） | 0 | 0 | 5 | 5 | 100.0% |
 | 運営者: 生成の記録（`/synthesis log`・自動送信） | 2 | 0 | 5 | 7 | 71.4% |
 | 運営者: 更新の知らせ・更新ボタン・`/update` | 3 | 0 | 22 | 25 | 88.0% |
 | 運営者: エラー通知 | 0 | 1 | 0 | 1 | 0.0% |
-| **合計** | **12** | **65** | **56** | **133** | **42.1%** |
+| **合計** | **12** | **68** | **61** | **141** | **43.3%** |
 
-テキストを移し替えの対象から外し、Embedとv2だけで数えると、交換率は 56 / 121 = **46.3%** です。
+テキストを移し替えの対象から外し、Embedとv2だけで数えると、交換率は 61 / 129 = **47.3%** です。
 
 ---
 
@@ -88,19 +88,22 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 
 ---
 
-## Embed（65）
+## Embed（68）
 
-### 読み上げの操作（7）
+### 読み上げの操作（10）
 
 | 見出し | 場面 | 送り先 | 場所 |
 |---|---|---|---|
-| 削除中 | `/clear`・`/c`の途中 | コマンドの応答 | [playback_cog.py:31](../cogs/playback_cog.py#L31) |
-| キュークリア完了 | `/clear`・`/c`が終わった | コマンドの応答 | [playback_cog.py:34](../cogs/playback_cog.py#L34) |
-| スキップ | `/skip`・`/s`でスキップした | 本人だけ | [playback_cog.py:47](../cogs/playback_cog.py#L47) |
-| スキップ | `/skip`・`/s`で再生中のものがない | 本人だけ | [playback_cog.py:49](../cogs/playback_cog.py#L49) |
-| 音声ファイル | `/t`でBotがVCにいない | 本人だけ | [playback_cog.py:65](../cogs/playback_cog.py#L65) |
-| 音声ファイル | `/t`の文章が空 | 本人だけ | [playback_cog.py:70](../cogs/playback_cog.py#L70) |
-| 音声ファイル | `/t`で音声を作れなかった | コマンドの応答 | [playback_cog.py:83](../cogs/playback_cog.py#L83) |
+| 削除中 | `/clear`・`/c`の途中 | コマンドの応答 | [playback_cog.py:32](../cogs/playback_cog.py#L32) |
+| キュークリア完了 | `/clear`・`/c`が終わった | コマンドの応答 | [playback_cog.py:35](../cogs/playback_cog.py#L35) |
+| スキップ | `/skip`・`/s`でスキップした | 本人だけ | [playback_cog.py:48](../cogs/playback_cog.py#L48) |
+| スキップ | `/skip`・`/s`で再生中のものがない | 本人だけ | [playback_cog.py:50](../cogs/playback_cog.py#L50) |
+| 音声ファイル | `/t`でBotがVCにいない | 本人だけ | [playback_cog.py:66](../cogs/playback_cog.py#L66) |
+| 音声ファイル | `/t`でVCに発言権限がない | 本人だけ | [playback_cog.py:74](../cogs/playback_cog.py#L74) |
+| 音声ファイル | `/t`の文章が空 | 本人だけ | [playback_cog.py:79](../cogs/playback_cog.py#L79) |
+| 音声ファイル | `/t`で音声を作れなかった | コマンドの応答 | [playback_cog.py:92](../cogs/playback_cog.py#L92) |
+| 音声ファイル | `/t`・`!t`でサーバーミュート中（WAV添付） | コマンドの応答・返信 | [voice_service.py:83](../services/voice_service.py#L83) |
+| 音声ファイル | `/t`・`!t`でステージ発言不可（WAV添付） | コマンドの応答・返信 | [voice_service.py:83](../services/voice_service.py#L83) |
 
 ### 読み辞書（15）
 
@@ -202,20 +205,35 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 
 ---
 
-## Components v2（56）
+## Components v2（61）
 
-### VCへの接続・切断（8）
+### VCへの接続・切断（11）
 
 | 見出し | 枠の色 | 場面 | 場所 |
 |---|---|---|---|
-| 接続しました（お知らせ付き） | 緑 | `/join`・`@Bot`単体メンション | [connection_service.py:243](../services/connection_service.py#L243)・[453](../services/connection_service.py#L453) |
-| 自動で接続しました（お知らせ付き） | 青 | AutoJoin | [connection_service.py:405](../services/connection_service.py#L405) |
-| 切断完了 | 緑 | `/leave`・メンション | [connection_service.py:200](../services/connection_service.py#L200)・[469](../services/connection_service.py#L469) |
-| 切断失敗 | 赤 | `/leave`・メンションで、実行者がVCにいない | [connection_service.py:207](../services/connection_service.py#L207)・[476](../services/connection_service.py#L476) |
-| 接続失敗 | 赤 | 実行者がVCにいない | [connection_service.py:216](../services/connection_service.py#L216)・[427](../services/connection_service.py#L427) |
-| 接続失敗 | 赤 | Discordとの音声接続に失敗した | [connection_service.py:252](../services/connection_service.py#L252) |
-| 権限エラー | 赤 | `/join`・メンション・AutoJoinで権限が足りない | [connection_service.py:231](../services/connection_service.py#L231)・[374](../services/connection_service.py#L374)・[439](../services/connection_service.py#L439) |
-| 自動退出 | 青 | VCに誰もいなくなった | [connection_service.py:326](../services/connection_service.py#L326) |
+| 接続しました（お知らせ付き） | 緑 | `/join`・`@Bot`単体メンション | [connection_service.py:381](../services/connection_service.py#L381)・[608](../services/connection_service.py#L608) |
+| 自動で接続しました（お知らせ付き） | 青 | AutoJoin | [connection_service.py:545](../services/connection_service.py#L545) |
+| 切断完了 | 緑 | `/leave`・メンション | [connection_service.py:336](../services/connection_service.py#L336)・[620](../services/connection_service.py#L620) |
+| 切断失敗 | 赤 | `/leave`・メンションで、実行者がVCにいない | [connection_service.py:345](../services/connection_service.py#L345)・[657](../services/connection_service.py#L657) |
+| 接続失敗 | 赤 | 実行者がVCにいない | [connection_service.py:360](../services/connection_service.py#L360)・[650](../services/connection_service.py#L650) |
+| 接続失敗 | 赤 | Discordとの音声接続に失敗した | [connection_service.py:329](../services/connection_service.py#L329) |
+| 権限エラー | 赤 | `/join`・メンション・AutoJoinで権限が足りない | [connection_service.py:371](../services/connection_service.py#L371)・[514](../services/connection_service.py#L514)・[592](../services/connection_service.py#L592) |
+| 自動退出 | 青 | VCに誰もいなくなった | [connection_service.py:497](../services/connection_service.py#L497) |
+| 自動退出 | 赤 | 発言権限がない（権限剥奪・発言権なしVCへの移動・再生前検知） | [connection_service.py:209](../services/connection_service.py#L209) |
+| 読み上げ停止 | 黄 | サーバーミュート中（初回のみ） | [connection_service.py:239](../services/connection_service.py#L239) |
+| 読み上げ停止 | 黄 | ステージで発言不可（初回のみ） | [connection_service.py:239](../services/connection_service.py#L239) |
+
+### 読み上げの操作（1）
+
+| 見出し | 枠の色 | 場面 | 場所 |
+|---|---|---|---|
+| サウンドボードの権限不足 | 黄 | `use_soundboard`権限不足・HTTP 403（初回のみ） | [voice_service.py:142](../services/voice_service.py#L142) |
+
+### 再起動・再接続（1）
+
+| 見出し | 枠の色 | 場面 | 場所 |
+|---|---|---|---|
+| 再接続できませんでした | 赤 | 再起動後の自動再接続で`connect`・`speak`権限がない | [reconnect_service.py:210](../services/reconnect_service.py#L210) |
 
 ### 運営者: 更新の知らせ・更新ボタン・`/update`（22）
 

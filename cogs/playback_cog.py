@@ -6,6 +6,7 @@ import discord
 
 from presentation.embeds import EmbedType, make_embed
 from services.error_notification_service import ensure_error_notifier
+from services.voice_service import can_speak, mute_reason, tts_file_mute_embed
 
 
 class PlaybackCog:
@@ -65,6 +66,14 @@ class PlaybackCog:
         embed = make_embed("音声ファイル", "VCに接続しているときだけ使えます", embed_type=EmbedType.ERROR)
         await ctx.response.send_message(embed=embed, ephemeral=True)
         return
+      voice_channel = getattr(voice_client, "channel", None)
+      if voice_channel is not None and not can_speak(guild, voice_channel):
+        connection_service = getattr(self.message_service, "connection_service", None)
+        if connection_service is not None:
+          await connection_service.leave_without_speak_permission(guild, voice_channel)
+        embed = make_embed("音声ファイル", "VCで発言する権限がないため退出しました", embed_type=EmbedType.ERROR)
+        await ctx.response.send_message(embed=embed, ephemeral=True)
+        return
       text = text.strip()
       if not text:
         embed = make_embed("音声ファイル", "読み上げる文章を入力してください", embed_type=EmbedType.ERROR)
@@ -83,7 +92,12 @@ class PlaybackCog:
         embed = make_embed("音声ファイル", "音声を作れませんでした", embed_type=EmbedType.ERROR)
         await ctx.edit_original_response(embed=embed)
         return
-      await ctx.edit_original_response(attachments=[tts_file.to_discord_file()])
+      reason = mute_reason(guild)
+      if reason is not None:
+        embed = tts_file_mute_embed(reason)
+        await ctx.edit_original_response(embed=embed, attachments=[tts_file.to_discord_file()])
+      else:
+        await ctx.edit_original_response(attachments=[tts_file.to_discord_file()])
     except discord.errors.InteractionResponded:
       return
     except discord.errors.HTTPException as e:

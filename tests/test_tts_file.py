@@ -153,6 +153,13 @@ class SpeakAndExportTest(TempDirTestCase, unittest.IsolatedAsyncioTestCase):
     self.assertIsNone(await self.export())
     self.voice_service.enqueue.assert_not_called()
 
+  async def test_muted_returns_file_without_queueing(self):
+    self.guild.me = SimpleNamespace(voice=SimpleNamespace(mute=True, suppress=False))
+    tts_file = await self.export()
+    self.assertEqual(tts_file.data, b"RIFF-dummy")
+    self.voice_service.enqueue.assert_not_called()
+    self.assertFalse(os.path.exists(self.tmp_path(f"{DUMMY_GUILD_ID}-1.wav")))
+
 
 class MessageCommandTest(unittest.IsolatedAsyncioTestCase):
   def make_service(self):
@@ -209,6 +216,32 @@ class MessageCommandTest(unittest.IsolatedAsyncioTestCase):
     await service.speak_and_send_file(message, "おはよう")
     message.reply.assert_not_called()
     message.channel.send.assert_not_called()
+
+  async def test_muted_sends_warning_embed_with_file(self):
+    from presentation.embeds import EmbedType, embed_color
+
+    service = self.make_service()
+    self.speech_service.speak_and_export.return_value = SimpleNamespace(
+      to_discord_file=lambda: "file"
+    )
+    for voice_state, expected_desc in (
+        (
+          SimpleNamespace(mute=True, suppress=False),
+          "サーバーミュートされているため、読み上げはスキップされました",
+        ),
+        (
+          SimpleNamespace(mute=False, suppress=True),
+          "ステージで発言ができないため、読み上げはスキップされました",
+        ),
+    ):
+      with self.subTest(expected_desc=expected_desc):
+        message = self.make_message("!t おはよう")
+        message.guild.me = SimpleNamespace(voice=voice_state)
+        await service.speak_and_send_file(message, "おはよう")
+        kwargs = message.reply.await_args.kwargs
+        self.assertEqual(kwargs["file"], "file")
+        self.assertEqual(kwargs["embed"].description, expected_desc)
+        self.assertEqual(kwargs["embed"].color, embed_color(EmbedType.WARNING))
 
 
 if __name__ == "__main__":

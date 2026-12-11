@@ -18,8 +18,12 @@ import tempfile
 import time
 from typing import Callable
 
+import discord
+
 from presentation.embeds import EmbedType, make_embed
+from presentation.layouts import make_layout
 from services.error_notification_service import ensure_error_notifier
+from services.voice_service import can_connect_and_speak, can_send_messages
 
 
 SESSIONS_FILE = "voice-sessions.json"
@@ -195,14 +199,38 @@ class ReconnectService:
       return False
     if guild.voice_client is not None and guild.voice_client.is_connected():
       return False
-    await self.connection_service.connect_voice(voice_channel)
     text_channel_id = session.get("text_channel_id")
+    if not can_connect_and_speak(guild, voice_channel):
+      notify_channel = (
+        guild.get_channel(text_channel_id) if text_channel_id is not None else None
+      )
+      if notify_channel is None:
+        notify_channel = self.connection_service.get_notify_channel(guild, voice_channel)
+      if can_send_messages(guild, notify_channel):
+        layout = make_layout(
+          "再接続できませんでした",
+          f"{voice_channel.mention} に接続・発言する権限がありません",
+          layout_type=EmbedType.ERROR,
+        )
+        try:
+          await notify_channel.send(
+            view=layout.view,
+            files=layout.files,
+            allowed_mentions=discord.AllowedMentions.none(),
+          )
+        except (discord.Forbidden, discord.HTTPException):
+          pass
+      return False
+    await self.connection_service.connect_voice(voice_channel)
     if text_channel_id is not None and guild.get_channel(text_channel_id) is not None:
       self.voice_service.get_session(guild.id).temporary_text_channel_id = text_channel_id
     notify_channel = self.connection_service.get_notify_channel(guild, voice_channel)
-    if notify_channel is not None:
+    if can_send_messages(guild, notify_channel):
       embed = reconnect_embed(voice_channel, notify_channel)
-      await notify_channel.send(embed=embed)
+      try:
+        await notify_channel.send(embed=embed)
+      except (discord.Forbidden, discord.HTTPException):
+        pass
     return True
 
   # 止めるとき

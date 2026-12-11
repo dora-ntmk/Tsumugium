@@ -53,6 +53,59 @@ class ReceivedTimeTest(unittest.IsolatedAsyncioTestCase):
     export.assert_awaited_once()
     self.assertGreaterEqual(export.await_args.kwargs["received_at"], before)
 
+  async def test_tts_command_leaves_when_unspeakable(self):
+    leave = mock.AsyncMock(return_value=True)
+    self.message_service.connection_service = SimpleNamespace(
+      leave_without_speak_permission=leave
+    )
+    perms = SimpleNamespace(speak=False)
+    voice_channel = SimpleNamespace(id=1, permissions_for=lambda _: perms)
+    ctx = SimpleNamespace(
+      id=1,
+      guild=SimpleNamespace(
+        id=DUMMY_GUILD_ID,
+        me=SimpleNamespace(voice=None),
+        voice_client=SimpleNamespace(channel=voice_channel),
+      ),
+      user=SimpleNamespace(id=DUMMY_USER_ID),
+      created_at=None,
+      response=SimpleNamespace(defer=mock.AsyncMock(), send_message=mock.AsyncMock()),
+      edit_original_response=mock.AsyncMock(),
+    )
+    await self.tree.get_command("t").callback(ctx, "おはよう")
+    leave.assert_awaited_once()
+    self.message_service.speech_service.speak_and_export.assert_not_awaited()
+    kwargs = ctx.response.send_message.await_args.kwargs
+    self.assertTrue(kwargs["ephemeral"])
+    self.assertEqual(kwargs["embed"].description, "VCで発言する権限がないため退出しました")
+
+  async def test_tts_command_attaches_warning_embed_when_muted(self):
+    from presentation.embeds import EmbedType, embed_color
+
+    self.message_service.speech_service.speak_and_export.return_value = SimpleNamespace(
+      to_discord_file=lambda: "wav-file"
+    )
+    ctx = SimpleNamespace(
+      id=1,
+      guild=SimpleNamespace(
+        id=DUMMY_GUILD_ID,
+        me=SimpleNamespace(voice=SimpleNamespace(mute=True, suppress=False)),
+        voice_client=SimpleNamespace(channel=None),
+      ),
+      user=SimpleNamespace(id=DUMMY_USER_ID),
+      created_at=None,
+      response=SimpleNamespace(defer=mock.AsyncMock(), send_message=mock.AsyncMock()),
+      edit_original_response=mock.AsyncMock(),
+    )
+    await self.tree.get_command("t").callback(ctx, "おはよう")
+    kwargs = ctx.edit_original_response.await_args.kwargs
+    self.assertEqual(kwargs["attachments"], ["wav-file"])
+    self.assertEqual(kwargs["embed"].color, embed_color(EmbedType.WARNING))
+    self.assertEqual(
+      kwargs["embed"].description,
+      "サーバーミュートされているため、読み上げはスキップされました",
+    )
+
 
 if __name__ == "__main__":
   unittest.main()

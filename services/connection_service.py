@@ -11,6 +11,13 @@ from presentation.announcement_layout import add_announcements
 from presentation.layouts import LayoutMessage, make_layout
 from presentation.error_handler import handle_internal_error, handle_os_error
 from services.error_notification_service import ensure_error_notifier
+from services.voice_service import (
+  can_connect_and_speak,
+  can_send_messages,
+  can_speak,
+  can_use_soundboard,
+  mute_reason,
+)
 
 
 class ConnectionService:
@@ -165,7 +172,129 @@ class ConnectionService:
       self.voluntary_disconnects.discard(guild.id)
       raise
 
+  async def _send_notice_layout(
+      self,
+      guild,
+      channel,
+      title: str,
+      description: str,
+      *,
+      layout_type: EmbedType,
+  ) -> None:
+    if not can_send_messages(guild, channel):
+      return
+    layout = make_layout(title, description, layout_type=layout_type)
+    try:
+      await channel.send(
+        view=layout.view,
+        files=layout.files,
+        allowed_mentions=discord.AllowedMentions.none(),
+      )
+    except (discord.Forbidden, discord.HTTPException):
+      pass
+
+  async def leave_without_speak_permission(
+      self, guild, voice_channel, *, notify_channel=None
+  ) -> bool:
+    if guild is None or guild.voice_client is None or guild.id in self.voluntary_disconnects:
+      return False
+    # disconnect()で一時読み上げ先が消える前に通知先を決めておく
+    target = (
+      notify_channel
+      if notify_channel is not None
+      else self.get_notify_channel(guild, voice_channel)
+    )
+    await self.disconnect(guild)
+    await self._send_notice_layout(
+      guild,
+      target,
+      "自動退出",
+      f"{voice_channel.mention} で発言する権限がないため、退出しました",
+      layout_type=EmbedType.ERROR,
+    )
+    return True
+
+  async def notify_muted_once(
+      self, guild, voice_channel, reason: str, *, notify_channel=None
+  ) -> bool:
+    session = self.voice_service.get_session(guild.id)
+    if session.muted_notified:
+      return False
+    session.muted_notified = True
+    target = (
+      notify_channel
+      if notify_channel is not None
+      else self.get_notify_channel(guild, voice_channel)
+    )
+    if reason == "suppress":
+      body = (
+        "ステージで発言ができないため、読み上げを停止しています。\n"
+        "スピーカーになると読み上げを再開します"
+      )
+    else:
+      body = (
+        "サーバーミュートされているため、読み上げを停止しています。\n"
+        "解除されると読み上げを再開します"
+      )
+    await self._send_notice_layout(
+      guild,
+      target,
+      "読み上げ停止",
+      body,
+      layout_type=EmbedType.WARNING,
+    )
+    return True
+
+  async def _recheck_voice_permissions(self, guild, voice_channel=None) -> None:
+    if guild is None or guild.voice_client is None:
+      return
+    target_vc = (
+      voice_channel
+      if voice_channel is not None
+      else getattr(guild.voice_client, "channel", None)
+    )
+    if target_vc is None:
+      return
+    if not can_speak(guild, target_vc):
+      await self.leave_without_speak_permission(guild, target_vc)
+      return
+    if can_use_soundboard(guild, target_vc):
+      self.voice_service.get_session(guild.id).soundboard_permission_notified = False
+
+  async def handle_channel_update(self, before, after) -> None:
+    guild = getattr(after, "guild", None)
+    if guild is None or guild.voice_client is None:
+      return
+    current_vc = getattr(guild.voice_client, "channel", None)
+    if current_vc is None:
+      return
+    after_id = getattr(after, "id", None)
+    if after_id not in (
+        getattr(current_vc, "id", None),
+        getattr(current_vc, "category_id", None),
+    ):
+      return
+    target_vc = (
+      after
+      if after_id == getattr(current_vc, "id", None)
+      else (guild.get_channel(current_vc.id) or current_vc)
+    )
+    await self._recheck_voice_permissions(guild, target_vc)
+
+  async def handle_role_update(self, before, after) -> None:
+    guild = getattr(after, "guild", None)
+    await self._recheck_voice_permissions(guild)
+
   async def enqueue_notice(self, guild, member, joined: bool) -> None:
+    voice_client = getattr(guild, "voice_client", None)
+    voice_channel = getattr(voice_client, "channel", None)
+    if voice_channel is not None and not can_speak(guild, voice_channel):
+      await self.leave_without_speak_permission(guild, voice_channel)
+      return
+    reason = mute_reason(guild)
+    if reason is not None:
+      await self.notify_muted_once(guild, voice_channel, reason)
+      return
     action = "入室" if joined else "退室"
     member_reading = member.display_name
     if self.user_reading_service is not None:
@@ -270,14 +399,24 @@ class ConnectionService:
     if member == guild.me:
       if before.channel is None and after.channel is not None:
         session.auto_join_suppressed_channel_id = None
+        session.muted_notified = False
+        session.soundboard_permission_notified = False
         saved = session.pending_text_channel_id
         session.pending_text_channel_id = None
         if saved is not None:
           session.temporary_text_channel_id = saved
         self.voice_service.start_keepalive(guild)
         self.voice_service.reset_speaking_soon(guild)
+        if not can_speak(guild, after.channel):
+          await self.leave_without_speak_permission(guild, after.channel)
+          return
+        reason = mute_reason(guild, after)
+        if reason is not None:
+          await self.notify_muted_once(guild, after.channel, reason)
       elif before.channel is not None and after.channel is None:
         self._voice_state_stages[guild.id] = "bot_disconnect_cleanup"
+        session.muted_notified = False
+        session.soundboard_permission_notified = False
         # 人が残っているVCから抜けた（/leave・メンション・Discord上での切断など）なら、
         # そのVCから人がいなくなるまで、誰かが来てもAutoJoinでつなぎ直さない
         if self._has_humans(before.channel):
@@ -292,6 +431,38 @@ class ConnectionService:
             session.pending_text_channel_id = saved
         self.voice_service.stop_keepalive(guild.id)
         await self.voice_service.discard_queue(guild.id)
+      elif (
+          before.channel is not None
+          and after.channel is not None
+          and before.channel != after.channel
+      ):
+        self._voice_state_stages[guild.id] = "bot_moved"
+        session.muted_notified = False
+        session.soundboard_permission_notified = False
+        if not can_speak(guild, after.channel):
+          notify_channel = self.get_notify_channel(guild, before.channel)
+          if not can_send_messages(guild, notify_channel):
+            notify_channel = after.channel
+          await self.leave_without_speak_permission(
+            guild, after.channel, notify_channel=notify_channel
+          )
+          return
+        reason = mute_reason(guild, after)
+        if reason is not None:
+          self.voice_service.skip_current(guild)
+          await self.voice_service.discard_queue(guild.id)
+          await self.notify_muted_once(guild, after.channel, reason)
+      elif before.channel is not None and after.channel == before.channel:
+        was_muted = mute_reason(guild, before) is not None
+        reason = mute_reason(guild, after)
+        if reason is not None:
+          self._voice_state_stages[guild.id] = "bot_muted"
+          if not was_muted:
+            self.voice_service.skip_current(guild)
+            await self.voice_service.discard_queue(guild.id)
+          await self.notify_muted_once(guild, after.channel, reason)
+        elif was_muted:
+          session.muted_notified = False
       return
 
     user_joined = before.channel is None and after.channel is not None
@@ -390,6 +561,7 @@ class ConnectionService:
             and configured_target == target_channel.id
             and bool(humans)
             and session.auto_join_suppressed_channel_id != target_channel.id
+            and can_connect_and_speak(guild, target_channel)
             and (
               guild.voice_client is None
               or not guild.voice_client.is_connected()

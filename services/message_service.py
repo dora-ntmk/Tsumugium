@@ -6,6 +6,7 @@ import re
 import discord
 
 from services.error_notification_service import ensure_error_notifier
+from services.voice_service import can_speak, mute_reason, tts_file_mute_embed
 
 
 # `!t おはよう`・`!tts おはよう`: 読み上げて、その音声ファイルを送る
@@ -60,6 +61,29 @@ class MessageService:
       return message.channel.id == voice_channel_id
     return message.channel.id in (text_target, voice_channel_id)
 
+  async def _check_speakable(self, guild, *, allow_muted: bool = False) -> bool:
+    voice_client = getattr(guild, "voice_client", None)
+    if voice_client is None:
+      return False
+    voice_channel = getattr(voice_client, "channel", None)
+    if voice_channel is not None and not can_speak(guild, voice_channel):
+      if self.connection_service is not None:
+        await self.connection_service.leave_without_speak_permission(
+          guild, voice_channel
+        )
+      return False
+    reason = mute_reason(guild)
+    if reason is not None:
+      if allow_muted:
+        return True
+      if self.connection_service is not None:
+        await self.connection_service.notify_muted_once(
+          guild, voice_channel, reason
+        )
+      return False
+    self.voice_service.get_session(guild.id).muted_notified = False
+    return True
+
   async def handle(self, message, *, received_at: float | None = None) -> None:
     """メッセージを振り分ける。
 
@@ -72,6 +96,8 @@ class MessageService:
       if message.guild is None or message.guild.voice_client is None:
         return
       if not self.is_target_channel(message):
+        return
+      if not await self._check_speakable(message.guild):
         return
       self.error_notifier.create_task(
         self.speech_service.add_message(
@@ -106,10 +132,14 @@ class MessageService:
       return
     tts_text = parse_tts_file_command(content)
     if tts_text is not None:
+      if not await self._check_speakable(message.guild, allow_muted=True):
+        return
       self.error_notifier.create_task(
         self.speak_and_send_file(message, tts_text, received_at=received_at),
         "message tts file",
       )
+      return
+    if not await self._check_speakable(message.guild):
       return
     self.error_notifier.create_task(
       self.speech_service.add_message(message, received_at=received_at),
@@ -133,11 +163,13 @@ class MessageService:
     )
     if tts_file is None:
       return
+    reason = mute_reason(message.guild)
+    embed = tts_file_mute_embed(reason) if reason is not None else None
+    reply_kwargs = {"file": tts_file.to_discord_file(), "mention_author": False}
+    if embed is not None:
+      reply_kwargs["embed"] = embed
     try:
-      await message.reply(
-        file=tts_file.to_discord_file(),
-        mention_author=False,
-      )
+      await message.reply(**reply_kwargs)
     except discord.HTTPException as error:
       if getattr(error, "status", None) == 413:
         await message.channel.send(
@@ -145,4 +177,7 @@ class MessageService:
         )
         return
       # 返信先が消えたときなどは、返信にせずに送る
-      await message.channel.send(file=tts_file.to_discord_file())
+      fallback_kwargs = {"file": tts_file.to_discord_file()}
+      if embed is not None:
+        fallback_kwargs["embed"] = embed
+      await message.channel.send(**fallback_kwargs)
