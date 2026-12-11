@@ -472,7 +472,9 @@ class SupportCommandTest(TempDirTestCase):
     modal3 = self.run_admin("edit").response.modal
     view3 = self.submit(modal3, title="破棄する内容", body="本文").followup.sent[0]["view"]
     discarded = self.press(view3, view3.discard_button)
-    self.assertIn("## サポート文面を破棄しました", "".join(texts(discarded.response.edited["view"])))
+    discarded_text = "".join(texts(discarded.response.edited["view"]))
+    self.assertIn("## 変更を破棄しました", discarded_text)
+    self.assertIn("入力された内容は保存されていません", discarded_text)
     self.assertEqual(self.repository.get().title, "修正後")
 
     # タイムアウト

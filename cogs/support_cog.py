@@ -152,7 +152,7 @@ class SupportConfirm:
     if not self._finish():
       await self._already_finished(interaction)
       return
-    layout = make_layout("サポート文面を破棄しました", "入力した内容は保存していません")
+    layout = make_layout("変更を破棄しました", "入力された内容は保存されていません")
     await self._replace(interaction, layout)
 
   async def supersede(self) -> None:
