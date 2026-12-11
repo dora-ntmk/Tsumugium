@@ -49,7 +49,8 @@ python -m unittest discover -s tests -v
 - [ ] `dict.db`の読み辞書・音声辞書を表示できる
 - [ ] `full_match`・`trigger_user_id`が不足する旧DBはコピー上で自動補完される
 - [ ] `soundboards.db`を起動時のDiscord一覧へ同期できる
-- [ ] `users.db`に`user_settings`と`user_dictionary`が作成され、ユーザー削除時に個人辞書も削除される
+- [ ] `users.db`に`user_settings`・`user_guild_readings`・`user_reading_reset_notices`・`user_dictionary`が作成され、ユーザー削除時にサーバー別読み方と個人辞書も削除される
+- [ ] 旧`users.db`の`user_settings.reading`がある場合は、移行前バックアップ`backup_users_*_pre-guild-reading.db`作成後にリセットされ、通知待ちへ退避される
 - [ ] 各コピーで`PRAGMA integrity_check`が`ok`になる
 - [ ] 検証前後で既存行が意図せず変更されていない
 
@@ -61,7 +62,8 @@ python -m unittest discover -s tests -v
 - [ ] VOICEVOXの一時切断が30秒を超えた場合は、試行回数・経過時間・最終原因を1回だけ通知する
 - [ ] Botが起動し、コマンド同期が完了する
 - [ ] `/version`が`config.py`の`VERSION`と`LAST_UPDATED`を表示する
-- [ ] `/user-reading`がサーバー内とDMの両方で実行でき、本人のIDへ保存してephemeralで応答する
+- [ ] `/user-reading`・`/user-reading-reset`がサーバー内でのみ表示され、設定・削除の結果がサーバーごとに独立し、ephemeral（Components v2）で応答する
+- [ ] 旧版で`/user-reading`を設定していたユーザーへ、Bot起動後にリセット通知DM（以前の読み方入り・Components v2）が届く
 - [ ] 設定済みユーザーへのメンションは保存した読み方を使い、未設定ユーザーはDiscordの表示名で読み上げる
 - [ ] 入退室通知も保存したユーザーの読み方を使い、未設定ユーザーはDiscordの表示名で読み上げる
 - [ ] `/join`・`/leave`が成功する

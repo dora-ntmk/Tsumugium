@@ -20,7 +20,7 @@ VOICEVOXを使ったDiscordテキスト読み上げBot。
 | `services/voice_service.py` | ギルド別キュー、再生、スキップ、クリア、キープアライブを担当。外部API通信はClientへ委譲 |
 | `services/error_notification_service.py` | エラーのCLI出力と、任意設定された運営者（複数人可）へのDiscord Embed形式DM通知を担当 |
 | `services/status_service.py` | STATUS_MESSAGEの検証・変数展開と、接続状態に応じたDiscordステータス更新を担当 |
-| `services/user_reading_service.py` | ユーザー設定の読み方を優先し、未設定時はDiscord表示名へ戻す共通名前解決を担当 |
+| `services/user_reading_service.py` | サーバーごとのユーザー設定の読み方を優先し、未設定時はDiscord表示名へ戻す共通名前解決と、旧設定リセットのDM通知を担当 |
 | `services/dictionary_transfer_service.py` | 読み辞書を.dictファイル（CSV形式。1行に1件の`単語, 読み`）へ書き出し、読み込む純粋な処理。SQLiteとDiscordは扱わない |
 | `services/update_watch_service.py` | インストーラーが`UPDATE_STATE_DIR`に置くファイルを見張る。更新中はステータスを「アップデート中」にし、更新の結果と、自動更新が人の手を要る状態を運営者へDMで知らせる |
 | `services/reconnect_service.py` | つないでいるVCを`UPDATE_STATE_DIR`に書き残し、止めるときは読み上げチャンネルへ知らせてVCを抜け、再起動・更新のあとに同じVCへつなぎ直す |
@@ -32,7 +32,7 @@ VOICEVOXを使ったDiscordテキスト読み上げBot。
 | `cogs/playback_cog.py` | `/clear`と`on_message`を読み上げサービスへ接続する登録層 |
 | `cogs/general_cog.py` | `/version`を登録する一般コマンド層 |
 | `cogs/lifecycle_cog.py` | 起動・サーバー参加退出・Soundboard更新イベントを登録するライフサイクル層 |
-| `cogs/user_cog.py` | DMを含むユーザー単位設定コマンドを登録する層 |
+| `cogs/user_cog.py` | サーバーごとのユーザー単位設定コマンドを登録する層 |
 | `cogs/operator_cog.py` | Botの運営者（`OPERATOR_USER_ID`）だけが使うコマンドを登録する層。`/synthesis`グループ（`view`・`set`・`reset`・`log`）・`/update` |
 | `cogs/announcement_cog.py` | 運営者だけが使う`/announce`コマンド群と、お知らせを入力するModal・入力し直すボタン・保存する前の確認（送信する・内容を変更する・破棄する）を登録する層 |
 | `clients/voicevox_client.py` | 再利用可能な非同期HTTPセッションでVOICEVOX生成とWAV保存を担当 |
@@ -46,7 +46,7 @@ VOICEVOXを使ったDiscordテキスト読み上げBot。
 | `repositories/soundboard_cache_repository.py` | `soundboards.db`のSQLite操作とサウンド一覧同期 |
 | `repositories/announcement_repository.py` | `config.db`の`announcements`表（運営者からのお知らせ）のSQLite操作 |
 | `repositories/bot_setting_repository.py` | `config.db`の`bot_settings`表（運営者が決めるBot全体の設定。キーと値）のSQLite操作 |
-| `repositories/user_config_repository.py` | `users.db`のユーザー読みと、準備領域であるユーザー別個人辞書を管理するRepository |
+| `repositories/user_config_repository.py` | `users.db`のサーバー別ユーザー読み・移行リセット通知待ちと、準備領域であるユーザー別個人辞書を管理するRepository |
 | `setting.py` | `/setting` コマンド群（サーバー管理者向け設定変更） |
 | `presentation/embeds.py` | Discord Embedの共通ひな形（色・タイトル・本文）。色は`embed_color()`でComponents v2の枠と共有する |
 | `presentation/layouts.py` | Components v2（`LayoutView`）のメッセージの共通ひな形。`make_embed`と同じく、色の付いた枠に見出しと本文を入れるだけで、中の部品は呼び出し側が足す |
@@ -166,12 +166,26 @@ CREATE TABLE soundboards (
 
 `/sounddict add` のオートコンプリート用キャッシュ。Discordイベント（`GUILD_SOUNDBOARD_SOUND_*`）で同期。
 
-### users.db — `user_settings` / `user_dictionary`
+### users.db — `user_settings` / `user_guild_readings` / `user_reading_reset_notices` / `user_dictionary`
 
 ```sql
 CREATE TABLE user_settings (
     user_id TEXT PRIMARY KEY,
-    reading TEXT DEFAULT NULL
+    reading TEXT DEFAULT NULL -- v4.5.0.76より前はサーバー横断の読み方。起動時にNULLへリセット
+)
+
+CREATE TABLE user_guild_readings (
+    guild_id TEXT NOT NULL,
+    user_id  TEXT NOT NULL,
+    reading  TEXT NOT NULL,
+    PRIMARY KEY (guild_id, user_id),
+    FOREIGN KEY (user_id) REFERENCES user_settings(user_id) ON DELETE CASCADE
+)
+
+CREATE TABLE user_reading_reset_notices (
+    user_id     TEXT PRIMARY KEY,
+    old_reading TEXT NOT NULL,
+    created_at  INTEGER NOT NULL DEFAULT (strftime('%s', 'now'))
 )
 
 CREATE TABLE user_dictionary (
@@ -184,7 +198,9 @@ CREATE TABLE user_dictionary (
 )
 ```
 
-ユーザー設定はサーバー横断で扱う。`reading`は`/user-reading`で本人が設定し、メンションと入退室通知の読み上げ時にDiscord表示名より優先する。名前解決は`UserReadingService.get_reading()`へ集約し、未設定時はDiscord表示名を返す。`user_dictionary`はそのユーザーが発言した場合だけ適用する個人辞書の準備領域であり、現時点では読み上げパイプラインやコマンドへ接続しない。
+ユーザー設定はサーバーごとに扱う。`user_guild_readings.reading`は`/user-reading`で本人がサーバー内で設定し、そのサーバーでのメンションと入退室通知の読み上げ時にDiscord表示名より優先する。名前解決は`UserReadingService.get_reading(guild_id, user)`へ集約し、未設定時はDiscord表示名を返す。Botがサーバーから退出したときは、そのサーバーの`user_guild_readings`を削除する。
+
+旧版のサーバー横断設定（`user_settings.reading IS NOT NULL`）が残っているDBを起動時に開いたときは、変更前に`BACKUP_DIR`へ`backup_users_YYYYMMDD_HHMMSS_pre-guild-reading.db`を作成したうえで（バックアップ失敗時は起動を中止する）、旧設定をデフォルトへ引き継がずに`NULL`へリセットし、`user_reading_reset_notices`へ退避する。`on_ready`のあとに1起動につき1回だけ`UserReadingService.notify_reset_users()`を動かし、対象ユーザーへリセットした旨（以前の読み方とサーバー内での再設定案内）をComponents v2のDMで送る。送信成功またはDM拒否などの恒久エラー時は通知待ちから消し、一時的な通信・APIエラー時だけ残して次回起動時に再試行する。`user_dictionary`はそのユーザーが発言した場合だけ適用する個人辞書の準備領域であり、現時点では読み上げパイプラインやコマンドへ接続しない。
 
 ---
 
@@ -271,8 +287,8 @@ Bot からのメッセージは通常 TTS をスキップするが、sounddict �
 | `/leave` | — | VCにいるユーザー |
 | `/version` | — | 全員 |
 | `/clear` | `instant: bool` | 全員 |
-| `/user-reading` | `reading: str (1〜50文字)` | 全員（DM可・ephemeral応答） |
-| `/user-reading-reset` | — | 全員（DM可・ephemeral応答） |
+| `/user-reading` | `reading: str (1〜50文字)` | 全員（サーバー内専用・ephemeral応答・Components v2） |
+| `/user-reading-reset` | — | 全員（サーバー内専用・ephemeral応答・Components v2） |
 | `/announce add` | `expires: str`, `starts: str`（タイトル・本文・画像・リンクはModalで入力） | `OPERATOR_USER_ID`に書いた人だけ（BotとのDMだけ） |
 | `/announce edit` | `id`, `expires: str`, `starts: str`, `remove_image: bool`（中身はModalで直す） | 同上 |
 | `/announce list` | — | 同上 |
@@ -363,7 +379,7 @@ Bot からのメッセージは通常 TTS をスキップするが、sounddict �
 
 ## Components v2への移行（`presentation/layouts.py`）
 
-Embedで送っているメッセージを、Components v2（`discord.ui.LayoutView`）へ順に移す。`ConnectionService`が送るメッセージ（接続・切断・自動退出・権限エラー・接続失敗）、`cogs/announcement_cog.py`が送るメッセージ（`/announce`の応答・確認・エラー・入力し直すボタン・一覧・削除）、`UpdateWatchService`が送るメッセージ（更新の結果・自動更新の注意・新しいバージョンのお知らせと更新ボタン・ボタンを押したあとの書き換え）と`/update`・`/synthesis view`・`set`・`reset`・`log`の応答、生成の記録の自動送信はすべてv2にした。ほか（`ReconnectService`の再起動の知らせ・再接続、`presentation/error_handler.py`のエラー応答など）は当面Embedのまま残す。どの形式で送っているかの一覧は[`docs/COMPONENTS_V2.md`](docs/COMPONENTS_V2.md)にまとめ、メッセージを足したり移したりしたら直す。
+Embedで送っているメッセージを、Components v2（`discord.ui.LayoutView`）へ順に移す。`ConnectionService`が送るメッセージ（接続・切断・自動退出・権限エラー・接続失敗）、`cogs/user_cog.py`が送るメッセージ（`/user-reading`・`/user-reading-reset`）、`UserReadingService`が送る旧設定リセット通知DM、`cogs/announcement_cog.py`が送るメッセージ（`/announce`の応答・確認・エラー・入力し直すボタン・一覧・削除）、`UpdateWatchService`が送るメッセージ（更新の結果・自動更新の注意・新しいバージョンのお知らせと更新ボタン・ボタンを押したあとの書き換え）と`/update`・`/synthesis view`・`set`・`reset`・`log`の応答、生成の記録の自動送信はすべてv2にした。ほか（`ReconnectService`の再起動の知らせ・再接続、`presentation/error_handler.py`のエラー応答など）は当面Embedのまま残す。どの形式で送っているかの一覧は[`docs/COMPONENTS_V2.md`](docs/COMPONENTS_V2.md)にまとめ、メッセージを足したり移したりしたら直す。
 
 - **新しいコマンドとメッセージは、基本的にComponents v2（`make_layout()`）で作る。** Embed（`make_embed()`）で作るのは、v2では表せないなど理由があるときだけにする。既存のコマンドに新しいメッセージを足すときも、そのコマンドがEmbedのままならv2へ移すことを考える。
 - Embedで送った前の版のメッセージを、あとからv2へ書き換えるときは、`edit(embed=None, view=layout.view)`のように`embed=None`を渡す（`content`・`embed`が残っているとv2にできない）。

@@ -4,7 +4,7 @@ Botが出すメッセージを、表示の形式（テキスト・Embed・Compon
 
 新しいコマンドとメッセージは、基本的にComponents v2（`make_layout()`）で作ります。Embedで作るのは、v2では表せないなど、理由があるときだけにしてください。
 
-調べた時点: `feat/synthesis_log-auto-send`（`/synthesis log`をv2へ移し、生成の記録の自動送信を足したあと）
+調べた時点: `fix_mute_voice_playback`（`origin/main` の `/user-reading` v2 化を取り込み、発言権限・ミュート通知を足したあと）
 
 ## 数え方
 
@@ -24,7 +24,7 @@ Botが出すメッセージを、表示の形式（テキスト・Embed・Compon
 | 読み辞書（`/dict`） | 2 | 15 | 0 | 17 | 0.0% |
 | 音声辞書（`/sounddict`） | 0 | 9 | 0 | 9 | 0.0% |
 | サーバー設定（`/setting`） | 0 | 24 | 0 | 24 | 0.0% |
-| ユーザー設定（`/user-reading`） | 0 | 4 | 0 | 4 | 0.0% |
+| ユーザー設定（`/user-reading`） | 0 | 0 | 6 | 6 | 100.0% |
 | 一般（`/version`） | 0 | 1 | 0 | 1 | 0.0% |
 | 共通のエラー応答 | 0 | 2 | 0 | 2 | 0.0% |
 | 再起動・再接続 | 0 | 2 | 1 | 3 | 33.3% |
@@ -34,9 +34,9 @@ Botが出すメッセージを、表示の形式（テキスト・Embed・Compon
 | 運営者: 生成の記録（`/synthesis log`・自動送信） | 2 | 0 | 5 | 7 | 71.4% |
 | 運営者: 更新の知らせ・更新ボタン・`/update` | 3 | 0 | 22 | 25 | 88.0% |
 | 運営者: エラー通知 | 0 | 1 | 0 | 1 | 0.0% |
-| **合計** | **12** | **68** | **61** | **141** | **43.3%** |
+| **合計** | **12** | **64** | **67** | **143** | **46.9%** |
 
-テキストを移し替えの対象から外し、Embedとv2だけで数えると、交換率は 61 / 129 = **47.3%** です。
+テキストを移し替えの対象から外し、Embedとv2だけで数えると、交換率は 67 / 131 = **51.1%** です。
 
 ---
 
@@ -88,7 +88,7 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 
 ---
 
-## Embed（68）
+## Embed（64）
 
 ### 読み上げの操作（10）
 
@@ -168,15 +168,6 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 | 設定完了 | `access-notice` | [setting.py:520](../setting.py#L520) |
 | 権限エラー | `/setting`をサーバー管理権限なしで実行 | [setting.py:534](../setting.py#L534) |
 
-### ユーザー設定（4）
-
-| 見出し | 場面 | 場所 |
-|---|---|---|
-| 設定失敗 | `/user-reading`の読みが不正 | [user_cog.py:35](../cogs/user_cog.py#L35) |
-| 設定完了 | `/user-reading` | [user_cog.py:38](../cogs/user_cog.py#L38) |
-| リセット完了 | `/user-reading-reset` | [user_cog.py:74](../cogs/user_cog.py#L74) |
-| リセット不要 | `/user-reading-reset`で未設定 | [user_cog.py:76](../cogs/user_cog.py#L76) |
-
 ### 一般（1）
 
 | 見出し | 場面 | 場所 |
@@ -205,7 +196,7 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 
 ---
 
-## Components v2（61）
+## Components v2（67）
 
 ### VCへの接続・切断（11）
 
@@ -234,6 +225,17 @@ Components v2 の中ではtxtの中身を表示できないので、集計のv2�
 | 見出し | 枠の色 | 場面 | 場所 |
 |---|---|---|---|
 | 再接続できませんでした | 赤 | 再起動後の自動再接続で`connect`・`speak`権限がない | [reconnect_service.py:210](../services/reconnect_service.py#L210) |
+
+### ユーザー設定（6）
+
+| 見出し | 枠の色 | 場面 | 場所 |
+|---|---|---|---|
+| サーバー専用コマンドです。 | 赤 | `/user-reading`・`/user-reading-reset`をDMで実行（本人だけ） | [user_cog.py:19](../cogs/user_cog.py#L19) |
+| 設定失敗 | 赤 | `/user-reading`の読みが不正（本人だけ） | [user_cog.py:51](../cogs/user_cog.py#L51) |
+| 設定完了 | 緑 | `/user-reading`（本人だけ） | [user_cog.py:54](../cogs/user_cog.py#L54) |
+| リセット完了 | 緑 | `/user-reading-reset`（本人だけ） | [user_cog.py:94](../cogs/user_cog.py#L94) |
+| リセット不要 | 青 | `/user-reading-reset`で未設定（本人だけ） | [user_cog.py:100](../cogs/user_cog.py#L100) |
+| 名前の読み方設定がサーバーごとに変更されました | 青 | サーバー横断設定のリセット通知（対象ユーザーへDM） | [user_reading_service.py:21](../services/user_reading_service.py#L21) |
 
 ### 運営者: 更新の知らせ・更新ボタン・`/update`（22）
 

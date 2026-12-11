@@ -1,9 +1,10 @@
-"""ユーザー単位設定のコマンド登録層。"""
+"""サーバーごとのユーザー単位設定のコマンド登録層。"""
 
 import discord
 
-from presentation.embeds import EmbedType, make_embed
+from presentation.embeds import EmbedType
 from presentation.error_handler import handle_internal_error, handle_os_error
+from presentation.layouts import make_layout
 from services.error_notification_service import ensure_error_notifier
 
 
@@ -14,29 +15,52 @@ class UserCog:
     self.error_notifier = ensure_error_notifier(error_notifier)
     self._register()
 
+  @staticmethod
+  async def _reject_outside_guild(ctx) -> None:
+    layout = make_layout(
+      "サーバー専用コマンドです。",
+      "DMでは使用できません。",
+      layout_type=EmbedType.ERROR,
+    )
+    await ctx.response.send_message(
+      view=layout.view,
+      files=layout.files,
+      ephemeral=True,
+    )
+
   def _register(self) -> None:
     @self.tree.command(
       name="user-reading",
-      description="あなたの名前の読み方を設定します",
+      description="このサーバーでの名前の読み方を設定します",
     )
+    @discord.app_commands.guild_only()
     @discord.app_commands.allowed_contexts(
       guilds=True,
-      dms=True,
-      private_channels=True,
+      dms=False,
+      private_channels=False,
     )
-    @discord.app_commands.allowed_installs(guilds=True, users=True)
-    @discord.app_commands.describe(reading="あなたの名前の読み方（50文字以内）")
+    @discord.app_commands.allowed_installs(guilds=True, users=False)
+    @discord.app_commands.describe(
+      reading="設定する読み方（50文字以内）",
+    )
     async def user_reading(ctx, reading: str):
       try:
+        if ctx.guild is None:
+          await self._reject_outside_guild(ctx)
+          return
         await ctx.response.defer(ephemeral=True)
         try:
-          self.user_config.set_user_reading(ctx.user.id, reading)
+          self.user_config.set_user_reading(ctx.guild.id, ctx.user.id, reading)
         except ValueError as error:
-          embed = make_embed("設定失敗", str(error), embed_type=EmbedType.ERROR)
-          await ctx.edit_original_response(embed=embed)
+          layout = make_layout("設定失敗", str(error), layout_type=EmbedType.ERROR)
+          await ctx.edit_original_response(view=layout.view, attachments=layout.files)
           return
-        embed = make_embed("設定完了", f"あなたの読み方を「{reading}」に設定しました", embed_type=EmbedType.SUCCESS)
-        await ctx.edit_original_response(embed=embed)
+        layout = make_layout(
+          "設定完了",
+          f"このサーバーでの読み方を「{reading}」に設定しました",
+          layout_type=EmbedType.SUCCESS,
+        )
+        await ctx.edit_original_response(view=layout.view, attachments=layout.files)
       except discord.errors.InteractionResponded:
         return
       except discord.errors.HTTPException as error:
@@ -58,23 +82,34 @@ class UserCog:
 
     @self.tree.command(
       name="user-reading-reset",
-      description="あなたの名前の読み方の設定を削除し、表示名で読むように戻します",
+      description="このサーバーでの名前の読み方の設定を削除します",
     )
+    @discord.app_commands.guild_only()
     @discord.app_commands.allowed_contexts(
       guilds=True,
-      dms=True,
-      private_channels=True,
+      dms=False,
+      private_channels=False,
     )
-    @discord.app_commands.allowed_installs(guilds=True, users=True)
+    @discord.app_commands.allowed_installs(guilds=True, users=False)
     async def user_reading_reset(ctx):
       try:
+        if ctx.guild is None:
+          await self._reject_outside_guild(ctx)
+          return
         await ctx.response.defer(ephemeral=True)
-        cleared = self.user_config.clear_user_reading(ctx.user.id)
+        cleared = self.user_config.clear_user_reading(ctx.guild.id, ctx.user.id)
         if cleared:
-          embed = make_embed("リセット完了", "読み方の設定を削除しました　今後は表示名で読み上げます", embed_type=EmbedType.SUCCESS)
+          layout = make_layout(
+            "リセット完了",
+            "このサーバーでの読み方の設定を削除しました",
+            layout_type=EmbedType.SUCCESS,
+          )
         else:
-          embed = make_embed("リセット不要", "読み方は設定されていません　表示名で読み上げています")
-        await ctx.edit_original_response(embed=embed)
+          layout = make_layout(
+            "リセット不要",
+            "このサーバーでは読み方が設定されていません",
+          )
+        await ctx.edit_original_response(view=layout.view, attachments=layout.files)
       except discord.errors.InteractionResponded:
         return
       except discord.errors.HTTPException as error:

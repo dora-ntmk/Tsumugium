@@ -24,6 +24,8 @@ class LifecycleCog:
       ready_state=None,
       update_watch=None,
       reconnect_service=None,
+      user_config=None,
+      user_reading_service=None,
   ):
     self.client = client
     self.tree = tree
@@ -36,7 +38,10 @@ class LifecycleCog:
     self.ready_state = ready_state
     self.update_watch = update_watch
     self.reconnect_service = reconnect_service
+    self.user_config = user_config
+    self.user_reading_service = user_reading_service
     self._reconnect_started = False
+    self._reset_notice_started = False
     self.backup_task = None
     self._register()
 
@@ -45,6 +50,16 @@ class LifecycleCog:
     if restored:
       print(f"on_ready: {restored}個のVCにつなぎ直しました")
     self.reconnect_service.start()
+
+  async def _send_user_reading_reset_notices(self) -> None:
+    sent, skipped, deferred = await self.user_reading_service.notify_reset_users(
+      self.client,
+      error_notifier=self.error_notifier,
+    )
+    if sent or skipped or deferred:
+      print(
+        f"[user-reading] リセット通知DM完了: 成功={sent}件, 完了スキップ={skipped}件, 再試行保留={deferred}件"
+      )
 
   def _register(self) -> None:
     @self.client.event
@@ -61,6 +76,8 @@ class LifecycleCog:
         self.server_config.remove_guild(int(guild_id))
         self.dict_manager.remove_guild(int(guild_id))
         self.sound_boards.remove_guild(int(guild_id))
+        if self.user_config is not None:
+          self.user_config.remove_guild(int(guild_id))
         print(f"on_ready: remove_guild {guild_id}")
 
       for guild_id in current_guild_ids:
@@ -83,6 +100,14 @@ class LifecycleCog:
       if self.reconnect_service is not None and not self._reconnect_started:
         self._reconnect_started = True
         self.error_notifier.create_task(self._restore_voice(), "voice reconnect")
+      # サーバー単位化でリセットされた旧設定のDM通知（1起動につき1回だけ）
+      if self.user_reading_service is not None and not self._reset_notice_started:
+        self._reset_notice_started = True
+        if self.user_reading_service.user_config.get_pending_reset_notices():
+          self.error_notifier.create_task(
+            self._send_user_reading_reset_notices(),
+            "user reading reset notices",
+          )
 
     @self.client.event
     async def on_guild_join(guild):
@@ -124,6 +149,8 @@ class LifecycleCog:
         self.server_config.remove_guild(guild.id)
         self.dict_manager.remove_guild(guild.id)
         self.sound_boards.remove_guild(guild.id)
+        if self.user_config is not None:
+          self.user_config.remove_guild(guild.id)
         self.status_service.schedule_update()
 
     @self.client.event

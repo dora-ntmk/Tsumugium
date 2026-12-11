@@ -298,7 +298,7 @@ class ConnectionService:
     action = "入室" if joined else "退室"
     member_reading = member.display_name
     if self.user_reading_service is not None:
-      member_reading = self.user_reading_service.get_reading(member)
+      member_reading = self.user_reading_service.get_reading(guild.id, member)
     notice_text = f"{member_reading}さんが{action}しました"
     preprocess_result = self.dict_manager.preprocess_text(
       notice_text,
