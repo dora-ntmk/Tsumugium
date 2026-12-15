@@ -16,10 +16,10 @@ PythonのvenvとFFmpegは、なければインストーラーが`apt`で入れ�
 
 ### 1. 配布物を取得して照合する
 
-[GitHub Releases](https://github.com/dora-ntmk/Tsumugium/releases)から、`tsumugium-<タグ名>.zip`と`tsumugium-<タグ名>.zip.sha256`の2つを同じ場所に保存します。保存した場所で照合します。
+[GitHub Releases](https://github.com/dora-ntmk/Tsumugium/releases)から、`tsumugium-<タグ名>.zip`と`tsumugium-<タグ名>.zip.sha256`の2つを同じ場所に保存します。保存した場所で照合します。以下の`<タグ名>`は、保存したファイルの名前のとおりに置き換えてください。
 
 ```bash
-sha256sum -c tsumugium-v4.2.0.70.zip.sha256
+sha256sum -c tsumugium-<タグ名>.zip.sha256
 ```
 
 `OK`と表示されれば、ファイルは壊れても書き換えられてもいません。
@@ -27,11 +27,11 @@ sha256sum -c tsumugium-v4.2.0.70.zip.sha256
 ### 2. 展開する
 
 ```bash
-unzip tsumugium-v4.2.0.70.zip
+unzip tsumugium-<タグ名>.zip
 ```
 
 ```bash
-cd tsumugium-v4.2.0.70
+cd tsumugium-<タグ名>
 ```
 
 ### 3. `.env`を用意する
@@ -90,13 +90,15 @@ sudo ./install.sh install --yes --admin <自分のユーザー名>
 | 再起動する（`.env`を変えたあとなど） | `sudo tsumugium-setup restart` |
 | 止めて、マシンを再起動しても動かないようにする | `sudo tsumugium-setup stop --disable` |
 | 最新のバージョンに更新する | `sudo tsumugium-setup upgrade` |
-| バージョンを指定して更新する | `sudo tsumugium-setup upgrade --version v4.2.0.71` |
+| バージョンを指定して更新する | `sudo tsumugium-setup upgrade --version <タグ名>` |
 | 手元のzipで更新する | `sudo tsumugium-setup upgrade --from-file <zipのパス>` |
 | 今のバージョンを入れ直す | `sudo tsumugium-setup repair` |
 | 1つ前のバージョンに戻す | `sudo tsumugium-setup rollback` |
 | 自動更新を使う・やめる | `sudo tsumugium-setup auto-update on`・`off` |
 | 消す（DBと`.env`は残す） | `sudo tsumugium-setup uninstall` |
 | DBと`.env`も含めてすべて消す | `sudo tsumugium-setup uninstall --purge` |
+
+`--version`には、[GitHub Releases](https://github.com/dora-ntmk/Tsumugium/releases)のタグ名をそのまま書きます（ベータ版なら`-beta.XXX`まで含めます）。
 
 `status`は、バージョン、チャンネル、状態（稼働中／停止中（手動）／停止中（自動起動も無効）／異常で停止）、自動更新のオン・オフと最後に確かめた結果を表示します。
 
